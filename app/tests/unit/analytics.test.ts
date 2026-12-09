@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import {
+  benchmarkSummary,
+  buildSimulatorTeamPool,
+  mispricingMatchupsData,
+  purdueSpotlightData,
+  teamSeasonsData,
+} from "../../src/data/contracts";
+import {
+  filterMatchups,
+  filterMispricingTeams,
+  simulateMatchup,
+} from "../../src/utils/analytics";
+
+describe("Processed JSON contracts", () => {
+  it("loads all 4 committed JSON contracts with expected shapes", () => {
+    expect(benchmarkSummary.cohorts.all_games_24_26.n_games).toBe(17553);
+    expect(
+      benchmarkSummary.cohorts.combined_ranked_and_tourney_24_26.n_games
+    ).toBe(2253);
+    expect(benchmarkSummary.barttorvik_reference.is_season_end_snapshot).toBe(
+      true
+    );
+
+    expect(teamSeasonsData.teams.length).toBeGreaterThan(200);
+    expect(mispricingMatchupsData.matchups.length).toBeGreaterThan(100);
+    expect(purdueSpotlightData.seasons.length).toBe(10);
+  });
+
+  it("builds a simulator team pool covering 2017–2026", () => {
+    const pool = buildSimulatorTeamPool();
+    const seasons = new Set(pool.map((t) => t.season));
+    expect(seasons.has(2017)).toBe(true);
+    expect(seasons.has(2026)).toBe(true);
+  });
+});
+
+describe("Mispricing filter logic", () => {
+  it("filters by season, mode, conference, and team search", () => {
+    const ap2026 = filterMispricingTeams(teamSeasonsData.teams, {
+      season: 2026,
+      mode: "ap_top25",
+      conference: "ALL",
+      search: "",
+    });
+    expect(ap2026.length).toBeGreaterThan(0);
+    expect(ap2026.every((t) => t.season === 2026 && t.ap_rank !== null)).toBe(
+      true
+    );
+
+    const bigTen2026 = filterMispricingTeams(teamSeasonsData.teams, {
+      season: 2026,
+      mode: "ncaa_tournament",
+      conference: "Big Ten",
+      search: "",
+    });
+    expect(bigTen2026.length).toBeGreaterThan(0);
+    expect(
+      bigTen2026.every(
+        (t) =>
+          t.season === 2026 &&
+          t.ncaa_seed !== null &&
+          t.conference === "Big Ten"
+      )
+    ).toBe(true);
+  });
+
+  it("filters matchups by tournament mode and season", () => {
+    const tourney2024 = filterMatchups(mispricingMatchupsData.matchups, {
+      season: 2024,
+      mode: "ncaa_tournament",
+      search: "",
+    });
+    expect(tourney2024.length).toBeGreaterThan(0);
+    expect(
+      tourney2024.every((m) => m.season === 2024 && m.is_ncaa_tournament)
+    ).toBe(true);
+  });
+});
+
+describe("Matchup simulator math", () => {
+  it("produces calibrated probabilities summing to 1 and respects home-court advantage", () => {
+    const teams2026 = teamSeasonsData.teams.filter((t) => t.season === 2026);
+    const stronger = teams2026[0];
+    const weaker = teams2026[teams2026.length - 1];
+
+    const neutral = simulateMatchup(stronger, weaker, "neutral");
+    const home = simulateMatchup(stronger, weaker, "home");
+    const away = simulateMatchup(stronger, weaker, "away");
+
+    expect(neutral.teamAWinProb + neutral.teamBWinProb).toBeCloseTo(1, 6);
+    expect(neutral.teamAWinProb).toBeGreaterThan(0.5);
+    expect(home.teamAWinProb).toBeGreaterThan(neutral.teamAWinProb);
+    expect(away.teamAWinProb).toBeLessThan(neutral.teamAWinProb);
+    expect(home.projectedMarginA - neutral.projectedMarginA).toBeCloseTo(
+      3.2,
+      4
+    );
+  });
+});
