@@ -89,3 +89,11 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+
+# ==============================================================================
+# Test & Coverage Artifacts
+# ==============================================================================
+app/playwright-report/
+app/test-results/
+.coverage
+coverage/

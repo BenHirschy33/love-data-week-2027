@@ -1,0 +1,24 @@
+name: Task
+description: Track a scoped feature, chore, or bugfix task
+title: "[task] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Concise description of the task and its goal.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Clear checklist of what done looks like.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification Plan
+      description: How this change will be tested and verified.

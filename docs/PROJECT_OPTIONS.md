@@ -11,7 +11,7 @@
 Inspected all 5 compact `.parquet` tables from the official Box dataset (`NCAA Women's Basketball Data Files 2026`, SportsDataverse / `wehoop` schema):
 
 | File | Size | Rows | Cols | Coverage & Key Notes |
-|---|---:|---:|---:|---|
+| --- | ---: | ---: | ---: | --- |
 | `teams.parquet` | 0.23 MB | 362 | 32 | Current D1 team directory (names, colors, logos, current conference) |
 | `rankings.parquet` | 0.03 MB | 79 | 38 | **2026 Postseason Week 3** AP Top 25 & Coaches Poll snapshot only |
 | `games.parquet` | 13.62 MB | 114,705 | 87 | **2006–2026** (21 seasons): `112,082` reg/conf-tourn (`season_type=2`), `2,623` national postseason (`season_type=3`) |
@@ -21,6 +21,7 @@ Inspected all 5 compact `.parquet` tables from the official Box dataset (`NCAA W
 *(Note: `play_by_play.parquet` [620 MB] and duplicate `.csv` files are excluded; play-by-play is unnecessary for these options.)*
 
 ### Key Empirical Findings & Caveats
+
 1. **Regular-Season AP Rankings AND NCAA Tournament Seeds Exist (2024–2026):**
    - In `games.parquet` for **2024, 2025, and 2026** (`17,625` games), `home_current_rank` / `away_current_rank` are `100%` populated:
      - **Regular season (`season_type == 2`):** Live weekly **AP Top-25 rank** (`1..25`, or `99.0` for unranked; `675–700` Top-25 games/yr). Higher AP rank won `85.1%` overall (`305` upsets: `183` by unranked teams and `122` in Top-25-vs-Top-25 matchups, where the higher rank won only `65.7%`).
@@ -39,6 +40,7 @@ Inspected all 5 compact `.parquet` tables from the official Box dataset (`NCAA W
 ## 2. Final Shortlist (4 Options to Re-Evaluate After Break)
 
 ### Option 1 (Primary Candidate): Ranking Audit -> New Hybrid Team Rating System
+
 - **Core Question:** *How accurate are human rankings (AP Top-25, NCAA Seeds) vs. objective efficiency ratings—where are their blind spots, and can a new rating combining SOS-adjusted efficiency with `game_box` player consistency outperform them?*
 - **Target Awards:** **Emerging Innovator** (undergrad technical skill + fresh approach), **Excellence in Business Insights** (fair-value vs. poll/seed pricing), and **Visionary Visualization** / **BTAA Advancement**.
 - **Incremental 3-Layer Build Plan (Shippable at Each Layer):**
@@ -48,14 +50,17 @@ Inspected all 5 compact `.parquet` tables from the official Box dataset (`NCAA W
 - **Long-Term Value:** Clean SportsDataverse (`wehoop`/`hoopR`)-compatible rating core in `src/` that can be extended to Men's CBB or NBA later.
 
 ### Option 2 (Focused Fallback): Matchup & Seed Mispricing Explorer (2024–2026)
+
 - **Core Question:** *Which individual Top-25 and March Madness matchups show the largest gap between objective efficiency metrics and AP Rank / Seed expectations?*
 - **Why Keep as Backup:** Skips building a full 362-team rating system if time is tight after break, while keeping the "fair value vs. poll/seed price" framing.
 
 ### Option 3 (Pure `game_box` Alternative): When Does Star Power Beat Balance? (2017–2026)
+
 - **Core Question:** *Rather than assuming balanced scoring is always better, when does relying on a high-usage star help (e.g., underdog upset ceiling) vs. break down in March?*
 - **Initial Signal Observed:** In 2017–2026 March Madness (`1,174` team-games), teams with `top1_share >= 35%` won `38.2%` vs. `66.1%` when `< 25%`, while bench share dropped from `26.3%` (regular season) to `19.9%` (March)—requiring a pre-game season-average test to control for trailing-team bias.
 
 ### Option 4 (Personal Interest / Pure Prediction): Pure Matchup & Game-Outcome Simulator (2017–2026)
+
 - **Core Question:** *Using all available pre-game box-score, schedule, and roster signals, how accurately can an ML model predict individual game winners and expected point margins?*
 - **Why Keep as Option 4:** Directly aligns with personal interest in predicting game outcomes and building a reusable SportsDataverse forecasting engine (`wehoop`/`hoopR`), though it ranks #4 for Love Data Week because a pure predictor needs strong visual storytelling around *why* predictions happen to score well on the BTAA Data Viz rubric.
 
