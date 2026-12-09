@@ -53,6 +53,7 @@ export function PurdueSpotlight() {
         textStyle: { color: "#F8FAFC", fontSize: 12 },
       },
       legend: {
+        type: "scroll",
         top: 0,
         left: "center",
         itemGap: 12,
@@ -64,7 +65,7 @@ export function PurdueSpotlight() {
         ],
       },
       grid: {
-        top: 56,
+        top: 72,
         right: 16,
         bottom: 28,
         left: 12,
