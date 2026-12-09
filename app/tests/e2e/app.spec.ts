@@ -62,6 +62,30 @@ test.describe("NCAAW Mispricing & Benchmark App", () => {
       .click();
     await expect(page.getByText(/AdjEM = AdjO - AdjD/i)).toBeVisible();
 
+    // Opt-in Purdue & Big Ten Spotlight toggle
+    const spotlightToggle = page.getByTestId("purdue-spotlight-toggle");
+    await expect(spotlightToggle).toBeVisible();
+    await expect(spotlightToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("purdue-spotlight-section")).toHaveCount(0);
+
+    await spotlightToggle.click();
+    await expect(spotlightToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("purdue-spotlight-section")).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        name: /Purdue & Big Ten Efficiency Trajectory/i,
+      })
+    ).toBeVisible();
+
+    // All 6 ECharts canvases (4 core + 2 Purdue Spotlight) render with non-zero bounding boxes
+    await expect(canvases).toHaveCount(6);
+    for (let i = 0; i < 6; i++) {
+      const box = await canvases.nth(i).boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThan(100);
+      expect(box!.height).toBeGreaterThan(100);
+    }
+
     // Zero horizontal overflow check
     const overflow = await page.evaluate(
       () =>

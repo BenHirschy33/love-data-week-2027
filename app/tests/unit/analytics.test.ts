@@ -7,6 +7,8 @@ import {
   teamSeasonsData,
 } from "../../src/data/contracts";
 import {
+  computeBigTenSosRank,
+  computePurdueFourFactorsSummary,
   filterMatchups,
   filterMispricingTeams,
   simulateMatchup,
@@ -96,5 +98,25 @@ describe("Matchup simulator math", () => {
       3.2,
       4
     );
+  });
+});
+
+describe("Purdue Spotlight analytics", () => {
+  it("computes 2026 Big Ten SOS rank and Four Factors levers accurately", () => {
+    const summary = computePurdueFourFactorsSummary(purdueSpotlightData.seasons);
+
+    expect(summary.latest.season).toBe(2026);
+    expect(summary.latest.purdue.wins).toBe(13);
+    expect(summary.latest.purdue.losses).toBe(17);
+    expect(summary.sosBigTenRank).toBe(12);
+    expect(computeBigTenSosRank(summary.latest)).toBe(12);
+    expect(summary.tourneyGapAdjEm).toBeCloseTo(13.15, 2);
+    expect(summary.fourFactorLevers).toHaveLength(4);
+    expect(summary.fourFactorLevers.map((l) => l.metricId)).toEqual([
+      "efg_off",
+      "tov_off",
+      "orb_off",
+      "ftr_off",
+    ]);
   });
 });
