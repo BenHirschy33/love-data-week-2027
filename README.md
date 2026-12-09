@@ -29,6 +29,7 @@ Purdue University **Boiler Up, Hammer Data Challenge** (Love Data Week 2027) pro
 
 1. Place the official NCAA Women's Basketball dataset files in `data/raw/` (gitignored).
 2. Install dependencies and run the dataset profiler or unit tests:
+
    ```bash
    uv sync --dev
    uv run python src/explore.py
@@ -38,5 +39,5 @@ Purdue University **Boiler Up, Hammer Data Challenge** (Love Data Week 2027) pro
 ## Development Workflow
 
 - Work on feature branches and merge into `main` via Pull Request (never commit directly to `main`).
-- GitHub Actions runs separate **Lint** ([lint.yml](.github/workflows/lint.yml)) and **Test** ([test.yml](.github/workflows/test.yml)) workflows on every PR.
+- GitHub Actions runs **CI** ([ci.yml](.github/workflows/ci.yml)) on every PR and **Deploy Pages** ([deploy-pages.yml](.github/workflows/deploy-pages.yml)) on `main`.
 - Raw datasets belong in `data/raw/` locally (or Google Drive/Colab) and are excluded from git via `.gitignore`.
