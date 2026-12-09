@@ -1,7 +1,15 @@
 import { benchmarkSummary } from "../data/contracts";
 import { formatPct } from "../utils/analytics";
 
-export function HeroSummary() {
+interface HeroSummaryProps {
+  spotlightOpen: boolean;
+  onToggleSpotlight: () => void;
+}
+
+export function HeroSummary({
+  spotlightOpen,
+  onToggleSpotlight,
+}: HeroSummaryProps) {
   const allGames = benchmarkSummary.cohorts.all_games_24_26;
   const combined = benchmarkSummary.cohorts.combined_ranked_and_tourney_24_26;
   const apSeed = combined.models.ap_seed;
@@ -44,23 +52,44 @@ export function HeroSummary() {
           <span className="inline-flex items-center rounded-full border border-slate-300 bg-[#FAFAF7] px-3 py-1 text-xs font-medium tracking-wide text-slate-700 uppercase">
             BTAA Love Data Week 2027 · NCAA Women&apos;s Basketball
           </span>
-          <nav
-            aria-label="Section navigation"
-            className="flex flex-wrap gap-4 text-xs font-medium text-slate-600"
-          >
-            <a href="#mispricing-explorer" className="hover:text-[#0072B2]">
-              Mispricing Explorer
-            </a>
-            <a href="#benchmark-arena" className="hover:text-[#0072B2]">
-              Benchmark Arena
-            </a>
-            <a href="#matchup-simulator" className="hover:text-[#0072B2]">
-              Matchup Simulator
-            </a>
-            <a href="#methodology" className="hover:text-[#0072B2]">
-              Methodology
-            </a>
-          </nav>
+          <div className="flex flex-wrap items-center gap-4">
+            <nav
+              aria-label="Section navigation"
+              className="flex flex-wrap gap-4 text-xs font-medium text-slate-600"
+            >
+              <a href="#mispricing-explorer" className="hover:text-[#0072B2]">
+                Mispricing Explorer
+              </a>
+              <a href="#benchmark-arena" className="hover:text-[#0072B2]">
+                Benchmark Arena
+              </a>
+              <a href="#matchup-simulator" className="hover:text-[#0072B2]">
+                Matchup Simulator
+              </a>
+              <a href="#methodology" className="hover:text-[#0072B2]">
+                Methodology
+              </a>
+            </nav>
+            <button
+              type="button"
+              data-testid="purdue-spotlight-toggle"
+              aria-pressed={spotlightOpen}
+              onClick={onToggleSpotlight}
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                spotlightOpen
+                  ? "border-[#9D824A] bg-[#18181B] text-[#CFB991] shadow-xs"
+                  : "border-[#9D824A]/60 bg-[#FAF6EC] text-slate-900 hover:border-[#9D824A] hover:bg-[#F3EBDA]"
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 rounded-full ${
+                  spotlightOpen ? "bg-[#CFB991]" : "bg-[#9D824A]"
+                }`}
+              />
+              Purdue &amp; Big Ten Spotlight
+            </button>
+          </div>
         </div>
 
         <div className="mt-5 max-w-4xl">

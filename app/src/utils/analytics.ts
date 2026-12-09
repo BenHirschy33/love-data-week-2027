@@ -1,5 +1,6 @@
 import type {
   MispricingMatchup,
+  PurdueSeasonEntry,
   TeamSeasonRecord,
 } from "../types/data";
 
@@ -154,4 +155,112 @@ export function formatPct(value: number, digits = 1): string {
 export function formatSigned(value: number, digits = 1): string {
   const formatted = value.toFixed(digits);
   return value > 0 ? `+${formatted}` : formatted;
+}
+
+export interface FourFactorLever {
+  metricId: "efg_off" | "tov_off" | "orb_off" | "ftr_off";
+  label: string;
+  purdueLatestPct: number;
+  tourneyBenchmarkPct: number;
+  lowerIsBetter: boolean;
+  deltaPctPts: number;
+}
+
+export interface PurdueSpotlightSummary {
+  latest: PurdueSeasonEntry;
+  previous: PurdueSeasonEntry | null;
+  sosBigTenRank: number;
+  tourneyGapAdjEm: number | null;
+  b10Tourney2026AvgAdjO: number;
+  b10Tourney2026AvgAdjD: number;
+  fourFactorLevers: FourFactorLever[];
+}
+
+/**
+ * Computes Purdue's strength-of-schedule rank within the Big Ten for a given
+ * spotlight season entry (1 = toughest schedule).
+ */
+export function computeBigTenSosRank(seasonEntry: PurdueSeasonEntry): number {
+  const sorted = [...seasonEntry.big_ten_teams].sort((a, b) => b.sos - a.sos);
+  const idx = sorted.findIndex(
+    (t) => t.team_id === seasonEntry.purdue.team_id
+  );
+  return idx >= 0 ? idx + 1 : seasonEntry.big_ten_teams.length;
+}
+
+/**
+ * Summarizes Purdue's latest season (2026) against Big Ten NCAA Tournament
+ * thresholds and Purdue's own NCAA Tournament seasons (2017 & 2023).
+ */
+export function computePurdueFourFactorsSummary(
+  seasons: PurdueSeasonEntry[]
+): PurdueSpotlightSummary {
+  const ordered = [...seasons].sort((a, b) => a.season - b.season);
+  const latest = ordered[ordered.length - 1];
+  const previous = ordered.length >= 2 ? ordered[ordered.length - 2] : null;
+  const tourneySeasons = ordered.filter((s) => s.purdue.made_ncaa_tournament);
+  const benchmarkPool = tourneySeasons.length > 0 ? tourneySeasons : ordered;
+
+  const avgField = (
+    field: "efg_off" | "tov_off" | "orb_off" | "ftr_off"
+  ): number => {
+    const sum = benchmarkPool.reduce((acc, s) => acc + s.purdue[field], 0);
+    return sum / benchmarkPool.length;
+  };
+
+  const b10TourneyTeams = latest.big_ten_teams.filter(
+    (t) => t.made_ncaa_tournament
+  );
+  const b10Tourney2026AvgAdjO =
+    b10TourneyTeams.length > 0
+      ? b10TourneyTeams.reduce((acc, t) => acc + t.adj_o, 0) /
+        b10TourneyTeams.length
+      : latest.big_ten_benchmarks.b10_median_adj_o;
+  const b10Tourney2026AvgAdjD =
+    b10TourneyTeams.length > 0
+      ? b10TourneyTeams.reduce((acc, t) => acc + t.adj_d, 0) /
+        b10TourneyTeams.length
+      : latest.big_ten_benchmarks.b10_median_adj_d;
+
+  const cutoff = latest.big_ten_benchmarks.b10_ncaa_tourney_min_adj_em;
+  const tourneyGapAdjEm =
+    cutoff !== null ? Number((cutoff - latest.purdue.adj_em).toFixed(2)) : null;
+
+  const factorSpecs: Array<{
+    metricId: FourFactorLever["metricId"];
+    label: string;
+    lowerIsBetter: boolean;
+  }> = [
+    { metricId: "efg_off", label: "eFG% (Offense)", lowerIsBetter: false },
+    {
+      metricId: "tov_off",
+      label: "TOV% (Lower Better)",
+      lowerIsBetter: true,
+    },
+    { metricId: "orb_off", label: "ORB% (Offense)", lowerIsBetter: false },
+    { metricId: "ftr_off", label: "FT Rate (FTA/FGA)", lowerIsBetter: false },
+  ];
+
+  const fourFactorLevers: FourFactorLever[] = factorSpecs.map((spec) => {
+    const latestPct = Number((latest.purdue[spec.metricId] * 100).toFixed(1));
+    const benchPct = Number((avgField(spec.metricId) * 100).toFixed(1));
+    return {
+      metricId: spec.metricId,
+      label: spec.label,
+      purdueLatestPct: latestPct,
+      tourneyBenchmarkPct: benchPct,
+      lowerIsBetter: spec.lowerIsBetter,
+      deltaPctPts: Number((latestPct - benchPct).toFixed(1)),
+    };
+  });
+
+  return {
+    latest,
+    previous,
+    sosBigTenRank: computeBigTenSosRank(latest),
+    tourneyGapAdjEm,
+    b10Tourney2026AvgAdjO: Number(b10Tourney2026AvgAdjO.toFixed(1)),
+    b10Tourney2026AvgAdjD: Number(b10Tourney2026AvgAdjD.toFixed(1)),
+    fourFactorLevers,
+  };
 }
