@@ -23,7 +23,8 @@ from src.barttorvik import (
 from src.config import DEFAULT_CONFIG, LeagueConfig
 from src.efficiency import FOUR_FACTOR_COLS, compute_walkforward_efficiency
 from src.loader import load_game_box, load_games, load_team_box, load_teams
-from src.roster import compute_walkforward_roster_features
+from src.ranking_lab import INGREDIENT_KEYS, build_ranking_lab_payload
+from src.roster import compute_athlete_prior_history, compute_walkforward_roster_features
 
 PURDUE_TEAM_ID = 2509
 BIG_TEN_CONFERENCE_ID = 7
@@ -267,6 +268,10 @@ def build_model_dataset(
         "top2_scoring_share",
         "scoring_hhi",
         "bench_points_share",
+        "returning_pts_share",
+        "transfer_pts_share",
+        "newcomer_pts_share",
+        "avg_d1_experience",
         "net_eff_std",
     ]
 
@@ -813,16 +818,12 @@ def _build_team_season_snapshots(
     return base
 
 
-def _build_mispricing_explorer(
+def _build_all_team_seasons(
     team_seasons_df: pl.DataFrame,
     bt_xwalk: pl.DataFrame | None,
-    eval_seasons: tuple[int, ...],
 ) -> list[dict[str, Any]]:
-    """Build Mispricing Explorer records for AP Top-25 & NCAA Tournament teams (2024–2026)."""
-    sub = team_seasons_df.filter(
-        pl.col("season").is_in(list(eval_seasons))
-        & (pl.col("ap_rank").is_not_null() | pl.col("made_ncaa_tournament"))
-    )
+    """Build all D1 team-seasons (2017–2026) with continuity & 10-ingredient percentiles."""
+    sub = team_seasons_df
 
     if bt_xwalk is not None and not bt_xwalk.is_empty():
         bt_sub = bt_xwalk.select(["season", "team_id", "bt_rank", "bt_adj_em"])
@@ -833,29 +834,83 @@ def _build_mispricing_explorer(
             pl.lit(None, dtype=pl.Float64).alias("bt_adj_em"),
         )
 
+    sub = sub.with_columns(
+        pl.when((pl.col("wins").fill_null(0) + pl.col("losses").fill_null(0)) > 0)
+        .then(
+            pl.col("wins").fill_null(0).cast(pl.Float64)
+            / (pl.col("wins").fill_null(0) + pl.col("losses").fill_null(0)).cast(pl.Float64)
+        )
+        .otherwise(None)
+        .alias("_win_pct"),
+        pl.when(pl.col("ap_rank").is_not_null())
+        .then(68.0 - pl.col("ap_rank").cast(pl.Float64))
+        .when(pl.col("ncaa_seed").is_not_null())
+        .then(68.0 - ((pl.col("ncaa_seed").cast(pl.Float64) - 1.0) * 4.0 + 2.0))
+        .otherwise(0.0)
+        .alias("_ing_ap_seed_prior"),
+        pl.col("adj_o").cast(pl.Float64).alias("_ing_off_eff"),
+        (-pl.col("adj_d").cast(pl.Float64)).alias("_ing_def_eff"),
+        pl.col("sos").cast(pl.Float64).alias("_ing_sos"),
+        (-pl.col("net_eff_std").cast(pl.Float64)).alias("_ing_consistency"),
+        pl.col("bench_points_share").cast(pl.Float64).alias("_ing_bench_depth"),
+        pl.col("top1_scoring_share").cast(pl.Float64).alias("_ing_star_power"),
+        pl.col("returning_pts_share").cast(pl.Float64).alias("_ing_homegrown_returning"),
+        pl.col("transfer_pts_share").cast(pl.Float64).alias("_ing_transfer_experience"),
+    ).with_columns(
+        pl.col("_win_pct").alias("_ing_win_pct"),
+        pl.col("_win_pct")
+        .rank(method="ordinal", descending=True)
+        .over("season")
+        .cast(pl.Int64)
+        .alias("win_pct_rank"),
+    )
+
+    # Compute within-season 0..100 percentiles for all 10 ingredients
+    pct_exprs: list[pl.Expr] = []
+    for ing_key in INGREDIENT_KEYS:
+        src_col = f"_ing_{ing_key}"
+        n_valid = pl.col(src_col).is_not_null().sum().over("season")
+        rk = pl.col(src_col).rank(method="average", descending=False).over("season")
+        pct = (
+            pl.when(pl.col(src_col).is_null())
+            .then(50.0)
+            .when(n_valid > 1)
+            .then(((rk - 1.0) / (n_valid.cast(pl.Float64) - 1.0)) * 100.0)
+            .otherwise(50.0)
+            .alias(f"_pct_{ing_key}")
+        )
+        pct_exprs.append(pct)
+
+    sub = sub.with_columns(pct_exprs)
+
     records: list[dict[str, Any]] = []
     for row in sub.sort(["season", "adj_em_rank"]).iter_rows(named=True):
         ap_rank = row.get("ap_rank")
         ncaa_seed = row.get("ncaa_seed")
         adj_em_rank = int(row["adj_em_rank"])
         if ap_rank is not None:
-            human_equiv = int(ap_rank)
+            human_equiv: int | None = int(ap_rank)
         elif ncaa_seed is not None:
             human_equiv = int((ncaa_seed - 1) * 4 + 2)
         else:
-            continue
+            human_equiv = None
 
-        gap = human_equiv - adj_em_rank
-        if gap >= 5:
-            val_label = "undervalued"
-        elif gap <= -5:
-            val_label = "overvalued"
+        if human_equiv is not None:
+            gap: int | None = human_equiv - adj_em_rank
+            if gap >= 5:
+                val_label = "undervalued"
+            elif gap <= -5:
+                val_label = "overvalued"
+            else:
+                val_label = "fairly_valued"
         else:
-            val_label = "fairly_valued"
+            gap = None
+            val_label = "unranked"
 
         wins = int(row["wins"] or 0)
         losses = int(row["losses"] or 0)
         total_g = wins + losses
+        ing_pcts = {ing_key: round(float(row[f"_pct_{ing_key}"]), 1) for ing_key in INGREDIENT_KEYS}
         records.append(
             {
                 "season": int(row["season"]),
@@ -867,6 +922,10 @@ def _build_mispricing_explorer(
                 "wins": wins,
                 "losses": losses,
                 "win_pct": round(wins / total_g, 4) if total_g > 0 else None,
+                "win_pct_rank": int(row["win_pct_rank"])
+                if row.get("win_pct_rank") is not None
+                else None,
+                "made_ncaa_tournament": bool(row.get("made_ncaa_tournament")),
                 "ap_rank": int(ap_rank) if ap_rank is not None else None,
                 "ncaa_seed": int(ncaa_seed) if ncaa_seed is not None else None,
                 "human_rank_equiv": human_equiv,
@@ -880,9 +939,14 @@ def _build_mispricing_explorer(
                 "top1_scoring_share": _safe_float(row.get("top1_scoring_share"), 4),
                 "scoring_hhi": _safe_float(row.get("scoring_hhi"), 4),
                 "bench_points_share": _safe_float(row.get("bench_points_share"), 4),
+                "returning_pts_share": _safe_float(row.get("returning_pts_share"), 4),
+                "transfer_pts_share": _safe_float(row.get("transfer_pts_share"), 4),
+                "newcomer_pts_share": _safe_float(row.get("newcomer_pts_share"), 4),
+                "avg_d1_experience": _safe_float(row.get("avg_d1_experience"), 2),
                 "net_eff_std": _safe_float(row.get("net_eff_std"), 2),
                 "bt_rank_snapshot": int(row["bt_rank"]) if row.get("bt_rank") is not None else None,
                 "bt_adj_em_snapshot": _safe_float(row.get("bt_adj_em"), 2),
+                "ingredient_percentiles": ing_pcts,
             }
         )
     return records
@@ -1052,11 +1116,15 @@ def run_benchmark_pipeline(
     """Execute the full end-to-end walk-forward benchmark and return all 4 payloads."""
     games = load_games(data_dir, config=league_config)
     team_box = load_team_box(data_dir, config=league_config, games_df=games)
-    game_box = load_game_box(data_dir, config=league_config)
+    game_box_all = load_game_box(data_dir, config=league_config, min_season=2006)
+    athlete_history = compute_athlete_prior_history(game_box_all)
+    game_box = game_box_all.filter(pl.col("season") >= league_config.min_box_season)
     teams_df = load_teams(data_dir)
 
     efficiency = compute_walkforward_efficiency(team_box, league_config=league_config)
-    roster = compute_walkforward_roster_features(game_box, team_box=team_box)
+    roster = compute_walkforward_roster_features(
+        game_box, team_box=team_box, athlete_history=athlete_history
+    )
 
     dataset = build_model_dataset(games, efficiency, roster, config=league_config)
 
@@ -1138,9 +1206,8 @@ def run_benchmark_pipeline(
 
     team_seasons_payload = {
         "eval_seasons": list(bench_config.eval_seasons),
-        "teams": _build_mispricing_explorer(
-            team_seasons_df, bt_xwalk=bt_xwalk, eval_seasons=bench_config.eval_seasons
-        ),
+        "all_seasons": sorted(team_seasons_df["season"].unique().to_list()),
+        "teams": _build_all_team_seasons(team_seasons_df, bt_xwalk=bt_xwalk),
     }
 
     mispricing_matchups_payload = {
@@ -1151,10 +1218,18 @@ def run_benchmark_pipeline(
     }
 
     purdue_spotlight_payload = _build_purdue_spotlight(team_seasons_df)
+    ranking_lab_payload = build_ranking_lab_payload(
+        pred_18_26,
+        games,
+        reference_dataset=dataset,
+        config=league_config,
+        eval_seasons=bench_config.eval_seasons,
+    )
 
     return {
         "benchmark_summary": benchmark_summary,
         "team_seasons": team_seasons_payload,
         "mispricing_matchups": mispricing_matchups_payload,
         "purdue_spotlight": purdue_spotlight_payload,
+        "ranking_lab": ranking_lab_payload,
     }

@@ -327,6 +327,7 @@ def test_export_and_verify_synthetic_e2e(tmp_path: Path, monkeypatch: pytest.Mon
         "team_seasons.json",
         "mispricing_matchups.json",
         "purdue_spotlight.json",
+        "ranking_lab.json",
     }
     verified = verify_exports(out_dir)
     assert verified == sizes
