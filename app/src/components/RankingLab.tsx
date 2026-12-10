@@ -10,6 +10,7 @@ import type {
 import { formatPct } from "../utils/analytics";
 import {
   evaluateCustomWeights,
+  presetWeightsToPercent,
   rebalanceWeightsTo100,
   soloWeightMap,
 } from "../utils/rankingEngine";
@@ -90,9 +91,9 @@ export function RankingLab({
   activePresetId,
   onChangeWeights,
 }: RankingLabProps) {
-  const defaultWeights =
-    rankingLabData.presets[DEFAULT_PRESET_ID]?.weights ??
-    soloWeightMap("ap_seed_prior");
+  const defaultWeights = rankingLabData.presets[DEFAULT_PRESET_ID]
+    ? presetWeightsToPercent(rankingLabData.presets[DEFAULT_PRESET_ID].weights)
+    : soloWeightMap("ap_seed_prior");
 
   const [internalWeights, setInternalWeights] =
     useState<WeightMap>(defaultWeights);
@@ -168,14 +169,14 @@ export function RankingLab({
     if (optPreset) {
       const optEval = evaluateCustomWeights(
         games,
-        optPreset.weights,
+        presetWeightsToPercent(optPreset.weights),
         logitScale,
         hcaCoef,
         selectedCohort.filter
       );
       entries.push({
         id: "ml_optimal",
-        label: `ML Context Optimal (${optPreset.label})`,
+        label: "ML Context Optimal",
         accuracyPct: (optEval.accuracy ?? 0) * 100,
         confidenceError: optEval.confidenceError,
         color: "#009E73",
@@ -395,7 +396,7 @@ export function RankingLab({
     const preset = rankingLabData.presets[presetId];
     if (!preset) return;
     setLocked(new Set());
-    applyWeights({ ...preset.weights }, presetId);
+    applyWeights(presetWeightsToPercent(preset.weights), presetId);
   };
 
   const hyp =
@@ -405,8 +406,10 @@ export function RankingLab({
 
   const renderSliderRow = (id: IngredientId) => {
     const meta = ingredientMap.get(id);
+    const label = meta?.label ?? id;
     const val = activeWeights[id] ?? 0;
     const isLocked = locked.has(id);
+    const isSliderDisabled = isLocked || locked.size >= 9;
 
     return (
       <div
@@ -420,7 +423,7 @@ export function RankingLab({
                 htmlFor={`slider-${id}`}
                 className="text-sm font-semibold text-slate-900"
               >
-                {meta?.label ?? id}
+                {label}
               </label>
               {meta?.description && (
                 <span
@@ -446,6 +449,7 @@ export function RankingLab({
               type="button"
               onClick={() => handleToggleLock(id)}
               aria-pressed={isLocked}
+              aria-label={`${isLocked ? "Unlock" : "Lock"} ${label}`}
               title={
                 isLocked
                   ? "Unlock weight so it can rebalance"
@@ -462,7 +466,8 @@ export function RankingLab({
             <button
               type="button"
               onClick={() => handleSolo(id)}
-              title={`Set ${meta?.label ?? id} to 100% and all others to 0%`}
+              aria-label={`Solo 100% ${label}`}
+              title={`Set ${label} to 100% and all others to 0%`}
               className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50"
             >
               Solo 100%
@@ -475,9 +480,9 @@ export function RankingLab({
           type="range"
           min={0}
           max={100}
-          step={0.5}
+          step={0.1}
           value={val}
-          disabled={isLocked}
+          disabled={isSliderDisabled}
           onChange={(e) => handleSliderChange(id, Number(e.target.value))}
           className="mt-2 h-1.5 w-full cursor-pointer accent-[#C28E0E] disabled:cursor-not-allowed disabled:opacity-50"
         />
