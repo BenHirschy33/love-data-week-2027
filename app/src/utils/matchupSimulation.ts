@@ -4,7 +4,7 @@ import type {
   WeightMap,
 } from "../types/data";
 import { formatPct, formatSigned, type CourtSetting } from "./analytics";
-import { INGREDIENT_ORDER } from "./rankingEngine";
+import { INGREDIENT_ORDER, presetWeightsToPercent } from "./rankingEngine";
 
 export interface SystemWinProb {
   id: "active_recipe" | "ml_optimal" | "efficiency_only" | "human_prior";
@@ -32,24 +32,11 @@ const PERCENTILE_DIFF_SCALE = 25;
 
 /**
  * Normalizes a `WeightMap` (accepting either `0..1` fractions or `0..100`
- * percentages) into `0..100` percentage weights summing to `100`.
+ * percentages, and guarding non-finite/negative values) into `0..100`
+ * percentage weights summing to `100`.
  */
 export function normalizeWeightsToPct(weights: WeightMap): WeightMap {
-  const rawSum = INGREDIENT_ORDER.reduce(
-    (acc, id) => acc + Math.max(0, weights[id] ?? 0),
-    0
-  );
-  const out = {} as WeightMap;
-  if (rawSum <= 0) {
-    for (const id of INGREDIENT_ORDER) {
-      out[id] = 10;
-    }
-    return out;
-  }
-  for (const id of INGREDIENT_ORDER) {
-    out[id] = (Math.max(0, weights[id] ?? 0) / rawSum) * 100;
-  }
-  return out;
+  return presetWeightsToPercent(weights);
 }
 
 /**
@@ -210,6 +197,10 @@ function formatApOrSeed(team: TeamSeasonRecord): string {
   return parts.length > 0 ? parts.join(" · ") : "Unranked";
 }
 
+function formatNullablePct(value: number | null): string {
+  return value !== null && Number.isFinite(value) ? formatPct(value) : "N/A";
+}
+
 function formatIngredientRawValue(
   team: TeamSeasonRecord,
   id: IngredientId
@@ -218,7 +209,9 @@ function formatIngredientRawValue(
     case "ap_seed_prior":
       return formatApOrSeed(team);
     case "win_pct":
-      return `${formatPct(team.win_pct)} (${team.wins}-${team.losses})`;
+      return team.win_pct !== null && Number.isFinite(team.win_pct)
+        ? `${formatPct(team.win_pct)} (${team.wins}-${team.losses})`
+        : `${team.wins}-${team.losses}`;
     case "off_eff":
       return team.adj_o.toFixed(1);
     case "def_eff":
@@ -226,15 +219,17 @@ function formatIngredientRawValue(
     case "sos":
       return formatSigned(team.sos);
     case "consistency":
-      return `${team.net_eff_std.toFixed(1)} σ`;
+      return team.net_eff_std !== null && Number.isFinite(team.net_eff_std)
+        ? `${team.net_eff_std.toFixed(1)} σ`
+        : "N/A";
     case "bench_depth":
-      return formatPct(team.bench_points_share);
+      return formatNullablePct(team.bench_points_share);
     case "star_power":
-      return formatPct(team.top1_scoring_share);
+      return formatNullablePct(team.top1_scoring_share);
     case "homegrown_returning":
-      return formatPct(team.returning_pts_share);
+      return formatNullablePct(team.returning_pts_share);
     case "transfer_experience":
-      return formatPct(team.transfer_pts_share);
+      return formatNullablePct(team.transfer_pts_share);
   }
 }
 

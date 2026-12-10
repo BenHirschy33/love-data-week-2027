@@ -11,25 +11,21 @@ import {
   computeFourSystemProbabilities,
   normalizeWeightsToPct,
 } from "../utils/matchupSimulation";
+import { presetWeightsToPercent } from "../utils/rankingEngine";
 
 export interface MatchupSimulatorProps {
   activeWeights?: WeightMap;
 }
 
 export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
-  const defaultWeights = useMemo(
-    () => normalizeWeightsToPct(rankingLabData.presets.ranked_and_tourney.weights),
+  const mlOptimalWeights = useMemo(
+    () => presetWeightsToPercent(rankingLabData.presets.ranked_and_tourney.weights),
     []
   );
 
   const resolvedWeights = useMemo(
-    () => (activeWeights ? normalizeWeightsToPct(activeWeights) : defaultWeights),
-    [activeWeights, defaultWeights]
-  );
-
-  const mlOptimalWeights = useMemo(
-    () => normalizeWeightsToPct(rankingLabData.presets.ranked_and_tourney.weights),
-    []
+    () => (activeWeights ? normalizeWeightsToPct(activeWeights) : mlOptimalWeights),
+    [activeWeights, mlOptimalWeights]
   );
 
   const teamPool = useMemo(
@@ -113,7 +109,8 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
   const applyPreset = (
     season: number,
     homeName: string,
-    awayName: string
+    awayName: string,
+    isTourney: boolean
   ) => {
     const poolForSeason = teamPool.filter((t) => t.season === season);
     const home = poolForSeason.find((t) => t.team_name === homeName);
@@ -123,7 +120,7 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
       setSeasonB(season);
       setTeamAId(home.team_id);
       setTeamBId(away.team_id);
-      setCourt("home");
+      setCourt(isTourney ? "neutral" : "home");
     }
   };
 
@@ -156,7 +153,14 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
             <button
               key={m.game_id}
               type="button"
-              onClick={() => applyPreset(m.season, m.home_team, m.away_team)}
+              onClick={() =>
+                applyPreset(
+                  m.season,
+                  m.home_team,
+                  m.away_team,
+                  m.is_ncaa_tournament
+                )
+              }
               className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:border-[#0072B2] hover:text-[#0072B2]"
             >
               {m.season}: {m.away_team} @ {m.home_team}
@@ -319,7 +323,7 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
                     <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
                       <div>
                         <p className="text-[11px] font-semibold text-[#0072B2]">
-                          {teamA.abbreviation} ({teamA.season})
+                          {teamA.abbreviation ?? teamA.team_name} ({teamA.season})
                         </p>
                         <p
                           data-testid={isPrimary ? "sim-prob-a" : undefined}
@@ -330,7 +334,7 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
                       </div>
                       <div className="text-right">
                         <p className="text-[11px] font-semibold text-[#D55E00]">
-                          {teamB.abbreviation} ({teamB.season})
+                          {teamB.abbreviation ?? teamB.team_name} ({teamB.season})
                         </p>
                         <p
                           data-testid={isPrimary ? "sim-prob-b" : undefined}
@@ -421,9 +425,9 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
                           }`}
                         >
                           {row.edgeHolder === "A"
-                            ? `${teamA.abbreviation} +${row.percentileDiffA.toFixed(0)}p`
+                            ? `${teamA.abbreviation ?? teamA.team_name} +${row.percentileDiffA.toFixed(0)}p`
                             : row.edgeHolder === "B"
-                              ? `${teamB.abbreviation} +${Math.abs(row.percentileDiffA).toFixed(0)}p`
+                              ? `${teamB.abbreviation ?? teamB.team_name} +${Math.abs(row.percentileDiffA).toFixed(0)}p`
                               : "Even"}
                         </span>
                       </td>
