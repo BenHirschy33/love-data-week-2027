@@ -4,6 +4,7 @@ import type { IngredientId, WeightMap } from "../../src/types/data";
 import {
   INGREDIENT_ORDER,
   evaluateCustomWeights,
+  presetWeightsToPercent,
   rankTeamsWithWeights,
   rebalanceWeightsTo100,
   soloWeightMap,
@@ -120,6 +121,19 @@ describe("soloWeightMap", () => {
     for (const id of INGREDIENT_ORDER) {
       if (id !== "sos") {
         expect(solo[id]).toBe(0);
+      }
+    }
+  });
+});
+
+describe("presetWeightsToPercent", () => {
+  it("converts 0..1 preset fractions into 0..100 percentages summing to exact 100.0", () => {
+    for (const preset of Object.values(rankingLabData.presets)) {
+      const pct = presetWeightsToPercent(preset.weights);
+      expect(sumWeights(pct)).toBeCloseTo(100, 6);
+      for (const id of INGREDIENT_ORDER) {
+        expect(pct[id]).toBeGreaterThanOrEqual(0);
+        expect(pct[id]).toBeLessThanOrEqual(100);
       }
     }
   });

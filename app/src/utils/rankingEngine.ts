@@ -141,6 +141,42 @@ export function soloWeightMap(targetId: IngredientId): WeightMap {
 }
 
 /**
+ * Converts a `0..1` fraction `WeightMap` (e.g., from `ranking_lab.json`
+ * presets) into `0..100` slider percentages summing to exact `100.0` via
+ * integer-tenths largest-remainder allocation.
+ */
+export function presetWeightsToPercent(weights: WeightMap): WeightMap {
+  const safeFractions = INGREDIENT_ORDER.map((id) => {
+    const val = weights[id];
+    return Number.isFinite(val) ? Math.max(0, val) : 0;
+  });
+  const total = safeFractions.reduce((acc, v) => acc + v, 0);
+
+  const ideals = safeFractions.map((val) =>
+    total > 0 ? (val / total) * 1000 : 1000 / INGREDIENT_ORDER.length
+  );
+  const floors = ideals.map((v) => Math.floor(v));
+  let deficit = 1000 - floors.reduce((a, b) => a + b, 0);
+
+  const orderByRemainder = INGREDIENT_ORDER.map((_, idx) => ({
+    idx,
+    remainder: ideals[idx] - floors[idx],
+  })).sort((a, b) => b.remainder - a.remainder || a.idx - b.idx);
+
+  for (const item of orderByRemainder) {
+    if (deficit <= 0) break;
+    floors[item.idx] += 1;
+    deficit -= 1;
+  }
+
+  const result = {} as WeightMap;
+  INGREDIENT_ORDER.forEach((id, idx) => {
+    result[id] = floors[idx] / 10;
+  });
+  return result;
+}
+
+/**
  * Evaluates a percentage `WeightMap` (`0..100`) against pre-game standardized
  * differential rows (`EvalGameRow[]`), returning accuracy, Confidence Error
  * (Brier score), and disagreement statistics relative to the AP / seed prior.
