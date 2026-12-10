@@ -28,13 +28,19 @@ const VALUATION_COLORS: Record<ValuationLabel, string> = {
   undervalued: "#009E73",
   fairly_valued: "#0072B2",
   overvalued: "#D55E00",
+  unranked: "#94A3B8",
 };
 
 const VALUATION_LABELS: Record<ValuationLabel, string> = {
   undervalued: "Undervalued by Polls/Seeds",
   fairly_valued: "Fairly Valued",
   overvalued: "Overvalued by Polls/Seeds",
+  unranked: "Unranked",
 };
+
+function formatPctOrDash(value: number | null): string {
+  return value !== null ? formatPct(value) : "—";
+}
 
 const POOL_OPTIONS: { id: RankingMode; label: string }[] = [
   { id: "all_d1", label: "All D1" },
@@ -163,7 +169,9 @@ export function MispricingExplorer({
     let adjOSum = 0;
     let adjDSum = 0;
     let returningSum = 0;
+    let returningCount = 0;
     let transferSum = 0;
+    let transferCount = 0;
     const customRanks: number[] = [];
     const baselineRanks: number[] = [];
 
@@ -176,8 +184,14 @@ export function MispricingExplorer({
       baselineRanks.push(entry.baselineRank);
       adjOSum += entry.team.adj_o;
       adjDSum += entry.team.adj_d;
-      returningSum += entry.team.returning_pts_share;
-      transferSum += entry.team.transfer_pts_share;
+      if (entry.team.returning_pts_share !== null) {
+        returningSum += entry.team.returning_pts_share;
+        returningCount += 1;
+      }
+      if (entry.team.transfer_pts_share !== null) {
+        transferSum += entry.team.transfer_pts_share;
+        transferCount += 1;
+      }
     }
 
     const n = eligibleTeams.length;
@@ -191,8 +205,8 @@ export function MispricingExplorer({
       medianBaselineRank: computeMedian(baselineRanks),
       avgAdjO: adjOSum / n,
       avgAdjD: adjDSum / n,
-      avgReturningShare: returningSum / n,
-      avgTransferShare: transferSum / n,
+      avgReturningShare: returningCount > 0 ? returningSum / returningCount : null,
+      avgTransferShare: transferCount > 0 ? transferSum / transferCount : null,
     };
   }, [activeConference, eligibleTeams]);
 
@@ -230,6 +244,7 @@ export function MispricingExplorer({
       "undervalued",
       "fairly_valued",
       "overvalued",
+      "unranked",
     ];
     const selectedId = selectedEntry
       ? `${selectedEntry.team.season}-${selectedEntry.team.team_id}`
@@ -546,13 +561,13 @@ export function MispricingExplorer({
             <div className="rounded bg-[#FAFAF7] p-2.5">
               <dt className="text-slate-500">Avg Homegrown Returning %</dt>
               <dd className="mt-0.5 text-sm font-bold text-slate-900">
-                {formatPct(conferenceSummary.avgReturningShare)}
+                {formatPctOrDash(conferenceSummary.avgReturningShare)}
               </dd>
             </div>
             <div className="rounded bg-[#FAFAF7] p-2.5">
               <dt className="text-slate-500">Avg Transfer Share %</dt>
               <dd className="mt-0.5 text-sm font-bold text-slate-900">
-                {formatPct(conferenceSummary.avgTransferShare)}
+                {formatPctOrDash(conferenceSummary.avgTransferShare)}
               </dd>
             </div>
           </dl>
@@ -652,31 +667,31 @@ export function MispricingExplorer({
                   <div className="rounded bg-[#FAFAF7] p-2">
                     <dt className="text-slate-500">Returning</dt>
                     <dd className="mt-0.5 font-semibold text-slate-900">
-                      {formatPct(selectedEntry.team.returning_pts_share)}
+                      {formatPctOrDash(selectedEntry.team.returning_pts_share)}
                     </dd>
                   </div>
                   <div className="rounded bg-[#FAFAF7] p-2">
                     <dt className="text-slate-500">Transfer</dt>
                     <dd className="mt-0.5 font-semibold text-slate-900">
-                      {formatPct(selectedEntry.team.transfer_pts_share)}
+                      {formatPctOrDash(selectedEntry.team.transfer_pts_share)}
                     </dd>
                   </div>
                   <div className="rounded bg-[#FAFAF7] p-2">
                     <dt className="text-slate-500">Newcomer</dt>
                     <dd className="mt-0.5 font-semibold text-slate-900">
-                      {formatPct(selectedEntry.team.newcomer_pts_share)}
+                      {formatPctOrDash(selectedEntry.team.newcomer_pts_share)}
                     </dd>
                   </div>
                   <div className="rounded bg-[#FAFAF7] p-2">
                     <dt className="text-slate-500">Bench Share</dt>
                     <dd className="mt-0.5 font-semibold text-slate-900">
-                      {formatPct(selectedEntry.team.bench_points_share)}
+                      {formatPctOrDash(selectedEntry.team.bench_points_share)}
                     </dd>
                   </div>
                   <div className="rounded bg-[#FAFAF7] p-2 sm:col-span-2">
                     <dt className="text-slate-500">Top-1 Scorer Share</dt>
                     <dd className="mt-0.5 font-semibold text-slate-900">
-                      {formatPct(selectedEntry.team.top1_scoring_share)}
+                      {formatPctOrDash(selectedEntry.team.top1_scoring_share)}
                     </dd>
                   </div>
                 </dl>
