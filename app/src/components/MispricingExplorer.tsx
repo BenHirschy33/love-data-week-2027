@@ -1,21 +1,36 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
-import { mispricingMatchupsData, teamSeasonsData } from "../data/contracts";
-import type { TeamSeasonRecord, ValuationLabel } from "../types/data";
 import {
-  filterMatchups,
-  filterMispricingTeams,
-  formatPct,
-  formatSigned,
-  type ExplorerMode,
-} from "../utils/analytics";
+  mispricingMatchupsData,
+  rankingLabData,
+  teamSeasonsData,
+} from "../data/contracts";
+import type { ValuationLabel, WeightMap } from "../types/data";
+import { formatPct, formatSigned } from "../utils/analytics";
+import {
+  INGREDIENT_ORDER,
+  presetWeightsToPercent,
+  rankTeamsWithWeights,
+  type RankedTeamEntry,
+  type RankingMode,
+} from "../utils/rankingEngine";
 import { EChart } from "./EChart";
+import { PurdueSpotlight } from "./PurdueSpotlight";
+
+export interface MispricingExplorerProps {
+  activeWeights?: WeightMap;
+  purdueJumpSignal?: number;
+}
+
+const DEFAULT_WEIGHTS: WeightMap = presetWeightsToPercent(
+  rankingLabData.presets.ranked_and_tourney.weights
+);
 
 const VALUATION_COLORS: Record<ValuationLabel, string> = {
   undervalued: "#009E73",
   fairly_valued: "#0072B2",
   overvalued: "#D55E00",
-  unranked: "#64748B",
+  unranked: "#94A3B8",
 };
 
 const VALUATION_LABELS: Record<ValuationLabel, string> = {
@@ -25,103 +40,293 @@ const VALUATION_LABELS: Record<ValuationLabel, string> = {
   unranked: "Unranked",
 };
 
-export function MispricingExplorer() {
-  const [season, setSeason] = useState<number | "all">(2026);
-  const [mode, setMode] = useState<ExplorerMode>("ap_top25");
-  const [conference, setConference] = useState<string>("ALL");
-  const [search, setSearch] = useState<string>("");
-  const [selectedTeamKey, setSelectedTeamKey] = useState<string | null>(null);
+function formatPctOrDash(value: number | null): string {
+  return value !== null ? formatPct(value) : "—";
+}
 
-  const conferences = useMemo(() => {
-    const set = new Set<string>();
+const POOL_OPTIONS: { id: RankingMode; label: string }[] = [
+  { id: "all_d1", label: "All D1" },
+  { id: "ap_top25", label: "AP Top-25" },
+  { id: "ncaa_tournament", label: "NCAA Tourney" },
+];
+
+const INGREDIENT_LABELS = new Map(
+  rankingLabData.ingredients.map((ing) => [ing.key, ing.label])
+);
+
+function computeMedian(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[mid]
+    : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+export function MispricingExplorer({
+  activeWeights,
+  purdueJumpSignal,
+}: MispricingExplorerProps = {}) {
+  const effectiveWeights = activeWeights ?? DEFAULT_WEIGHTS;
+
+  const availableSeasons = useMemo(() => {
+    const set = new Set<number>();
     for (const t of teamSeasonsData.teams) {
-      if (t.conference) set.add(t.conference);
+      set.add(t.season);
     }
-    return ["ALL", ...Array.from(set).sort()];
+    return Array.from(set).sort((a, b) => b - a);
   }, []);
 
-  const filteredTeams = useMemo(
-    () =>
-      filterMispricingTeams(teamSeasonsData.teams, {
-        season,
-        mode,
-        conference,
-        search,
-      }),
-    [season, mode, conference, search]
+  const [season, setSeason] = useState<number>(2026);
+  const [pool, setPool] = useState<RankingMode>("all_d1");
+  const [conference, setConference] = useState<string>("ALL");
+  const [selectedTeamKey, setSelectedTeamKey] = useState<string | null>(null);
+
+  const jumpToPurdueAndBigTen = useCallback(() => {
+    setSeason(2026);
+    setPool("all_d1");
+    setConference("Big Ten");
+    setSelectedTeamKey("2026-2509");
+  }, []);
+
+  const prevJumpSignalRef = useRef<number | undefined>(purdueJumpSignal);
+  useEffect(() => {
+    if (
+      purdueJumpSignal !== undefined &&
+      purdueJumpSignal > 0 &&
+      purdueJumpSignal !== prevJumpSignalRef.current
+    ) {
+      jumpToPurdueAndBigTen();
+    }
+    prevJumpSignalRef.current = purdueJumpSignal;
+  }, [purdueJumpSignal, jumpToPurdueAndBigTen]);
+
+  const handleSeasonChange = (nextSeason: number) => {
+    setSeason(nextSeason);
+    if (nextSeason < 2024 && pool !== "all_d1") {
+      setPool("all_d1");
+    }
+  };
+
+  // Level 1: Teams in active Season, ranked dynamically by activeWeights + pool
+  const teamsInSeason = useMemo(
+    () => teamSeasonsData.teams.filter((t) => t.season === season),
+    [season]
   );
 
-  const filteredMatchups = useMemo(
-    () =>
-      filterMatchups(mispricingMatchupsData.matchups, {
-        season,
-        mode,
-        search,
-      }).slice(0, 12),
-    [season, mode, search]
+  const rankedPool: RankedTeamEntry[] = useMemo(
+    () => rankTeamsWithWeights(teamsInSeason, effectiveWeights, pool),
+    [teamsInSeason, effectiveWeights, pool]
   );
 
-  const selectedTeam: TeamSeasonRecord | null = useMemo(() => {
+  // Level 2: Conferences present in the active Season + Pool
+  const conferences = useMemo(() => {
+    const set = new Set<string>();
+    for (const entry of rankedPool) {
+      if (entry.team.conference) set.add(entry.team.conference);
+    }
+    return ["ALL", ...Array.from(set).sort()];
+  }, [rankedPool]);
+
+  const activeConference = useMemo(
+    () => (conferences.includes(conference) ? conference : "ALL"),
+    [conferences, conference]
+  );
+
+  // Level 3: Eligible teams matching Season + Pool + Conference, sorted by customRank
+  const eligibleTeams: RankedTeamEntry[] = useMemo(() => {
+    const list =
+      activeConference === "ALL"
+        ? rankedPool
+        : rankedPool.filter((e) => e.team.conference === activeConference);
+    return [...list].sort((a, b) => a.customRank - b.customRank);
+  }, [rankedPool, activeConference]);
+
+  const selectedEntry: RankedTeamEntry | null = useMemo(() => {
     if (selectedTeamKey) {
-      const found = filteredTeams.find(
-        (t) => `${t.season}-${t.team_id}` === selectedTeamKey
+      const found = eligibleTeams.find(
+        (e) => `${e.team.season}-${e.team.team_id}` === selectedTeamKey
       );
       if (found) return found;
     }
     return (
-      filteredTeams.find((t) => t.valuation !== "fairly_valued") ??
-      filteredTeams[0] ??
+      eligibleTeams.find((e) => e.valuation !== "fairly_valued") ??
+      eligibleTeams[0] ??
       null
     );
-  }, [filteredTeams, selectedTeamKey]);
+  }, [eligibleTeams, selectedTeamKey]);
+
+  const selectedOptionValue = selectedEntry
+    ? `${selectedEntry.team.season}-${selectedEntry.team.team_id}`
+    : "";
+
+  // Conference Mispricing Summary when a specific conference is selected
+  const conferenceSummary = useMemo(() => {
+    if (activeConference === "ALL" || eligibleTeams.length === 0) {
+      return null;
+    }
+    let undervalued = 0;
+    let overvalued = 0;
+    let fairlyValued = 0;
+    let adjOSum = 0;
+    let adjDSum = 0;
+    let returningSum = 0;
+    let returningCount = 0;
+    let transferSum = 0;
+    let transferCount = 0;
+    const customRanks: number[] = [];
+    const baselineRanks: number[] = [];
+
+    for (const entry of eligibleTeams) {
+      if (entry.valuation === "undervalued") undervalued += 1;
+      else if (entry.valuation === "overvalued") overvalued += 1;
+      else fairlyValued += 1;
+
+      customRanks.push(entry.customRank);
+      baselineRanks.push(entry.baselineRank);
+      adjOSum += entry.team.adj_o;
+      adjDSum += entry.team.adj_d;
+      if (entry.team.returning_pts_share !== null) {
+        returningSum += entry.team.returning_pts_share;
+        returningCount += 1;
+      }
+      if (entry.team.transfer_pts_share !== null) {
+        transferSum += entry.team.transfer_pts_share;
+        transferCount += 1;
+      }
+    }
+
+    const n = eligibleTeams.length;
+    return {
+      conference: activeConference,
+      nTeams: n,
+      undervalued,
+      overvalued,
+      fairlyValued,
+      medianCustomRank: computeMedian(customRanks),
+      medianBaselineRank: computeMedian(baselineRanks),
+      avgAdjO: adjOSum / n,
+      avgAdjD: adjDSum / n,
+      avgReturningShare: returningCount > 0 ? returningSum / returningCount : null,
+      avgTransferShare: transferCount > 0 ? transferSum / transferCount : null,
+    };
+  }, [activeConference, eligibleTeams]);
 
   const teamMatchups = useMemo(() => {
-    if (!selectedTeam) return [];
+    if (!selectedEntry) return [];
+    const t = selectedEntry.team;
     return mispricingMatchupsData.matchups.filter(
       (m) =>
-        m.season === selectedTeam.season &&
-        (m.home_team === selectedTeam.team_name ||
-          m.away_team === selectedTeam.team_name)
+        m.season === t.season &&
+        (m.home_team === t.team_name || m.away_team === t.team_name)
     );
-  }, [selectedTeam]);
+  }, [selectedEntry]);
+
+  const filteredMatchups = useMemo(() => {
+    const eligibleNames = new Set(eligibleTeams.map((e) => e.team.team_name));
+    return mispricingMatchupsData.matchups
+      .filter((m) => {
+        if (m.season !== season) return false;
+        if (pool === "ncaa_tournament" && !m.is_ncaa_tournament) return false;
+        if (pool === "ap_top25" && m.is_ncaa_tournament) return false;
+        if (
+          activeConference !== "ALL" &&
+          !eligibleNames.has(m.home_team) &&
+          !eligibleNames.has(m.away_team)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .slice(0, 12);
+  }, [season, pool, activeConference, eligibleTeams]);
 
   const scatterOption: EChartsOption = useMemo(() => {
     const seriesByValuation: ValuationLabel[] = [
       "undervalued",
       "fairly_valued",
       "overvalued",
+      "unranked",
     ];
 
+    const baseSeries = seriesByValuation.map((val) => ({
+      name: VALUATION_LABELS[val],
+      type: "scatter" as const,
+      symbolSize: pool === "all_d1" && activeConference === "ALL" ? 7 : 11,
+      itemStyle: {
+        color: VALUATION_COLORS[val],
+        opacity: pool === "all_d1" && activeConference === "ALL" ? 0.68 : 0.88,
+        borderColor: "#FFFFFF",
+        borderWidth: 1,
+      },
+      data: eligibleTeams
+        .filter((e) => e.valuation === val)
+        .map((entry) => ({
+          value: [entry.baselineRank, entry.team.adj_em],
+          entry,
+        })),
+    }));
+
+    const highlightSeries = selectedEntry
+      ? [
+          {
+            name: "Selected Team",
+            type: "scatter" as const,
+            symbolSize: 18,
+            z: 10,
+            itemStyle: {
+              color: "#9D824A",
+              borderColor: "#18181B",
+              borderWidth: 2.5,
+              opacity: 1,
+            },
+            data: [
+              {
+                value: [
+                  selectedEntry.baselineRank,
+                  selectedEntry.team.adj_em,
+                ],
+                entry: selectedEntry,
+              },
+            ],
+          },
+        ]
+      : [];
+
     return {
-      grid: { top: 44, right: 24, bottom: 56, left: 64 },
+      grid: { top: 48, right: 24, bottom: 56, left: 64 },
       tooltip: {
         trigger: "item",
+        confine: true,
         backgroundColor: "#FFFFFF",
         borderColor: "#CBD5E1",
         textStyle: { color: "#0F172A", fontSize: 12 },
         formatter: (params: unknown) => {
           const p = params as {
-            data?: { team?: TeamSeasonRecord };
+            data?: { entry?: RankedTeamEntry };
           };
-          const t = p.data?.team;
-          if (!t) return "";
+          const e = p.data?.entry;
+          if (!e) return "";
+          const t = e.team;
           return [
             `<strong>${t.team_name} (${t.season})</strong>`,
-            `Conference: ${t.conference} (${t.wins}-${t.losses})`,
-            `Human Rank/Seed Equiv: #${t.human_rank_equiv}`,
-            `Pre-Game AdjEM Rank: #${t.adj_em_rank} (${formatSigned(t.adj_em)} pts/100)`,
-            `Mispricing Gap: ${formatSigned(t.mispricing_gap ?? 0, 0)} spots`,
+            `Conference: ${t.conference ?? "Unlisted"} (${t.wins}-${t.losses})`,
+            `Custom Rank: #${e.customRank} (Score ${e.compositeScore.toFixed(1)})`,
+            `Baseline Rank: #${e.baselineRank}`,
+            `Mispricing Gap: ${formatSigned(e.mispricingGap, 0)} spots`,
+            `Pre-Game AdjEM: ${formatSigned(t.adj_em)} pts/100 (#${t.adj_em_rank})`,
           ].join("<br/>");
         },
       },
       legend: {
         top: 6,
         left: "center",
+        type: "scroll",
         textStyle: { color: "#334155", fontSize: 12 },
       },
       xAxis: {
         type: "value",
-        name: "Human Rank / Seed Expectation (1 = Highest Ranked)",
+        name: "Baseline Rank Expectation (1 = Highest Ranked)",
         nameLocation: "middle",
         nameGap: 34,
         inverse: true,
@@ -139,120 +344,136 @@ export function MispricingExplorer() {
         nameTextStyle: { color: "#334155", fontWeight: 600, fontSize: 12 },
         splitLine: { lineStyle: { color: "#E2E8F0", type: "dashed" } },
       },
-      series: seriesByValuation.map((val) => ({
-        name: VALUATION_LABELS[val],
-        type: "scatter",
-        symbolSize: 11,
-        itemStyle: {
-          color: VALUATION_COLORS[val],
-          opacity: 0.88,
-          borderColor: "#FFFFFF",
-          borderWidth: 1,
-        },
-        data: filteredTeams
-          .filter((t) => t.valuation === val)
-          .map((t) => ({
-            value: [t.human_rank_equiv, t.adj_em],
-            team: t,
-          })),
-      })),
+      series: [...baseSeries, ...highlightSeries],
     };
-  }, [filteredTeams]);
+  }, [eligibleTeams, selectedEntry, pool, activeConference]);
 
   const handleScatterClick = (params: unknown) => {
-    const p = params as { data?: { team?: TeamSeasonRecord } };
-    if (p.data?.team) {
-      setSelectedTeamKey(`${p.data.team.season}-${p.data.team.team_id}`);
+    const p = params as { data?: { entry?: RankedTeamEntry } };
+    if (p.data?.entry) {
+      const t = p.data.entry.team;
+      setSelectedTeamKey(`${t.season}-${t.team_id}`);
     }
   };
+
+  const showPurdueSpotlight =
+    activeConference === "Big Ten" ||
+    selectedEntry?.team.team_name === "Purdue Boilermakers";
 
   return (
     <section
       id="mispricing-explorer"
+      data-testid="mispricing-explorer-section"
       className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
     >
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+      {/* Header + Purdue & Big Ten Quick-Fill */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-            1. Mispricing Explorer (2024–2026)
+            2. All-D1 Conference-to-Team Mispricing Explorer
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Compare human poll/seed expectations against strictly pre-game
-            SOS-adjusted net efficiency (AdjEM). Sample shown:{" "}
-            <span className="font-semibold text-slate-900 tabular-nums">
-              n = {filteredTeams.length}
+            Drill down from Season &amp; Pool to Conference and Eligible Team.
+            Custom ranks update live from your Section 1 slider weights. Sample
+            shown:{" "}
+            <span
+              data-testid="explorer-sample-count"
+              className="font-semibold text-slate-900 tabular-nums"
+            >
+              n = {eligibleTeams.length}
             </span>{" "}
-            team-seasons.
+            teams.
           </p>
         </div>
+
+        <button
+          type="button"
+          data-testid="purdue-quick-fill"
+          onClick={jumpToPurdueAndBigTen}
+          className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[#9D824A] bg-[#18181B] px-4 py-2 text-xs font-semibold text-[#CFB991] shadow-xs transition hover:bg-[#27272A]"
+        >
+          <span
+            aria-hidden="true"
+            className="inline-block h-2 w-2 rounded-full bg-[#CFB991]"
+          />
+          Purdue &amp; Big Ten
+        </button>
       </div>
 
-      {/* Filters */}
+      {/* Top-Down Drill-Down Controls: Level 1 -> Level 2 -> Level 3 */}
       <div className="mt-5 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Level 1A: Season */}
         <div>
           <label
             htmlFor="explorer-season"
             className="block text-xs font-semibold text-slate-600 uppercase"
           >
-            Season
+            1. Season (2017–2026)
           </label>
           <select
             id="explorer-season"
             value={String(season)}
-            onChange={(e) =>
-              setSeason(
-                e.target.value === "all" ? "all" : Number(e.target.value)
-              )
-            }
+            onChange={(e) => handleSeasonChange(Number(e.target.value))}
             className="mt-1 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-2 text-sm text-slate-900"
           >
-            <option value="2026">2026</option>
-            <option value="2025">2025</option>
-            <option value="2024">2024</option>
-            <option value="all">All (2024–2026)</option>
+            {availableSeasons.map((yr) => (
+              <option key={yr} value={String(yr)}>
+                {yr}
+              </option>
+            ))}
           </select>
         </div>
 
+        {/* Level 1B: Pool */}
         <div>
           <span className="block text-xs font-semibold text-slate-600 uppercase">
-            Expectation Mode
+            1. Team Pool
           </span>
-          <div className="mt-1 grid grid-cols-2 gap-1 rounded-md border border-slate-300 bg-[#FAFAF7] p-1">
-            <button
-              type="button"
-              onClick={() => setMode("ap_top25")}
-              className={`rounded px-2 py-1.5 text-xs font-semibold transition ${
-                mode === "ap_top25"
-                  ? "bg-[#0072B2] text-white"
-                  : "text-slate-700 hover:bg-slate-200"
-              }`}
-            >
-              AP Top-25
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("ncaa_tournament")}
-              className={`rounded px-2 py-1.5 text-xs font-semibold transition ${
-                mode === "ncaa_tournament"
-                  ? "bg-[#0072B2] text-white"
-                  : "text-slate-700 hover:bg-slate-200"
-              }`}
-            >
-              NCAA Tourney
-            </button>
+          <div className="mt-1 grid grid-cols-3 gap-1 rounded-md border border-slate-300 bg-[#FAFAF7] p-1">
+            {POOL_OPTIONS.map((opt) => {
+              const disabled = season < 2024 && opt.id !== "all_d1";
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={disabled}
+                  title={
+                    disabled
+                      ? "AP Top-25 and NCAA Seed priors are available for 2024–2026"
+                      : undefined
+                  }
+                  onClick={() => setPool(opt.id)}
+                  className={`rounded px-2 py-1.5 text-xs font-semibold transition ${
+                    pool === opt.id
+                      ? "bg-[#0072B2] text-white"
+                      : disabled
+                        ? "cursor-not-allowed text-slate-400"
+                        : "text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
+          {season < 2024 && (
+            <p className="mt-1 text-[11px] text-slate-500">
+              2017–2023 seasons use All D1 pool.
+            </p>
+          )}
         </div>
 
+        {/* Level 2: Conference */}
         <div>
           <label
             htmlFor="explorer-conference"
             className="block text-xs font-semibold text-slate-600 uppercase"
           >
-            Conference
+            2. Conference
           </label>
           <select
             id="explorer-conference"
-            value={conference}
+            value={activeConference}
             onChange={(e) => setConference(e.target.value)}
             className="mt-1 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-2 text-sm text-slate-900"
           >
@@ -264,113 +485,246 @@ export function MispricingExplorer() {
           </select>
         </div>
 
+        {/* Level 3: Eligible Team Dropdown */}
         <div>
           <label
-            htmlFor="explorer-search"
+            htmlFor="explorer-team"
             className="block text-xs font-semibold text-slate-600 uppercase"
           >
-            Team Search
+            3. Eligible Team ({eligibleTeams.length})
           </label>
-          <input
-            id="explorer-search"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="e.g., Purdue, UConn, Big Ten"
-            className="mt-1 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
-          />
+          <select
+            id="explorer-team"
+            value={selectedOptionValue}
+            onChange={(e) => setSelectedTeamKey(e.target.value)}
+            disabled={eligibleTeams.length === 0}
+            className="mt-1 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-2 text-sm text-slate-900"
+          >
+            {eligibleTeams.length === 0 ? (
+              <option value="">No eligible teams</option>
+            ) : (
+              eligibleTeams.map((entry) => {
+                const key = `${entry.team.season}-${entry.team.team_id}`;
+                return (
+                  <option key={key} value={key}>
+                    {entry.team.team_name} ({entry.team.wins}-{entry.team.losses}
+                    ) — Custom #{entry.customRank} vs. Baseline #
+                    {entry.baselineRank}
+                  </option>
+                );
+              })
+            )}
+          </select>
         </div>
       </div>
 
-      {/* Main Chart + Team Profile Inspector */}
+      {/* Level 2 Output: Conference Mispricing Summary Card */}
+      {conferenceSummary && (
+        <div
+          data-testid="conference-mispricing-summary"
+          className="mt-4 rounded-lg border border-slate-200 bg-white p-4 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+            <h3 className="text-sm font-bold text-slate-900">
+              {conferenceSummary.conference} Mispricing Summary ({season})
+            </h3>
+            <span className="text-xs text-slate-600 tabular-nums">
+              {conferenceSummary.nTeams} teams in pool ·{" "}
+              <span className="font-semibold text-[#009E73]">
+                {conferenceSummary.undervalued} undervalued
+              </span>{" "}
+              vs.{" "}
+              <span className="font-semibold text-[#D55E00]">
+                {conferenceSummary.overvalued} overvalued
+              </span>{" "}
+              ({conferenceSummary.fairlyValued} fairly valued)
+            </span>
+          </div>
+          <dl className="mt-3 grid grid-cols-2 gap-3 text-xs tabular-nums sm:grid-cols-4">
+            <div className="rounded bg-[#FAFAF7] p-2.5">
+              <dt className="text-slate-500">Median Custom vs. Baseline</dt>
+              <dd className="mt-0.5 text-sm font-bold text-slate-900">
+                #{conferenceSummary.medianCustomRank} vs. #
+                {conferenceSummary.medianBaselineRank}
+              </dd>
+            </div>
+            <div className="rounded bg-[#FAFAF7] p-2.5">
+              <dt className="text-slate-500">Avg Offense / Defense</dt>
+              <dd className="mt-0.5 text-sm font-bold text-slate-900">
+                {conferenceSummary.avgAdjO.toFixed(1)} AdjO /{" "}
+                {conferenceSummary.avgAdjD.toFixed(1)} AdjD
+              </dd>
+            </div>
+            <div className="rounded bg-[#FAFAF7] p-2.5">
+              <dt className="text-slate-500">Avg Homegrown Returning %</dt>
+              <dd className="mt-0.5 text-sm font-bold text-slate-900">
+                {formatPctOrDash(conferenceSummary.avgReturningShare)}
+              </dd>
+            </div>
+            <div className="rounded bg-[#FAFAF7] p-2.5">
+              <dt className="text-slate-500">Avg Transfer Share %</dt>
+              <dd className="mt-0.5 text-sm font-bold text-slate-900">
+                {formatPctOrDash(conferenceSummary.avgTransferShare)}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      )}
+
+      {/* Main Chart + Team Mispricing & 10-Ingredient Profile */}
       <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="rounded-lg border border-slate-200 bg-white p-4 lg:col-span-2">
           <div className="mb-2 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-800">
-              Human Expectation vs. Pre-Game SOS Efficiency
+              Baseline Expectation vs. Pre-Game SOS Efficiency
             </h3>
             <span className="text-xs text-slate-500">
-              Click any point to inspect roster &amp; outcomes
+              Click any point to inspect roster &amp; 10-ingredient profile
             </span>
           </div>
           <EChart
             option={scatterOption}
             heightClass="h-80 sm:h-96"
-            ariaLabel="Scatter plot of Human Rank Expectation versus Pre-Game Adjusted Efficiency Margin"
+            ariaLabel="Scatter plot of Baseline Rank Expectation versus Pre-Game Adjusted Efficiency Margin"
             onPointClick={handleScatterClick}
           />
         </div>
 
-        {/* Team Inspector */}
-        <div className="rounded-lg border border-slate-200 bg-white p-4">
+        {/* Team Mispricing & 10-Ingredient Profile */}
+        <div
+          data-testid="team-mispricing-profile"
+          className="rounded-lg border border-slate-200 bg-white p-4"
+        >
           <h3 className="text-sm font-semibold text-slate-800">
-            Team Mispricing Profile
+            Team Mispricing &amp; 10-Ingredient Profile
           </h3>
-          {selectedTeam ? (
+          {selectedEntry ? (
             <div className="mt-3 space-y-3">
               <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
                   <p className="text-lg font-bold text-slate-900">
-                    {selectedTeam.team_name}
+                    {selectedEntry.team.team_name}
                   </p>
                   <p className="text-xs text-slate-600">
-                    {selectedTeam.season} · {selectedTeam.conference} ·{" "}
+                    {selectedEntry.team.season} ·{" "}
+                    {selectedEntry.team.conference ?? "Unlisted"} ·{" "}
                     <span className="tabular-nums">
-                      {selectedTeam.wins}-{selectedTeam.losses}
+                      {selectedEntry.team.wins}-{selectedEntry.team.losses}
                     </span>
                   </p>
                 </div>
                 <span
                   className="rounded-full px-2.5 py-0.5 text-xs font-semibold text-white"
                   style={{
-                    backgroundColor: VALUATION_COLORS[selectedTeam.valuation],
+                    backgroundColor: VALUATION_COLORS[selectedEntry.valuation],
                   }}
                 >
-                  {selectedTeam.valuation.replace("_", " ")}
+                  {selectedEntry.valuation.replace("_", " ")}
                 </span>
               </div>
 
               <dl className="grid grid-cols-2 gap-2 text-xs tabular-nums">
                 <div className="rounded bg-[#FAFAF7] p-2">
+                  <dt className="text-slate-500">Custom Rank (Score)</dt>
+                  <dd className="mt-0.5 text-sm font-bold text-slate-900">
+                    #{selectedEntry.customRank} (
+                    {selectedEntry.compositeScore.toFixed(1)})
+                  </dd>
+                </div>
+                <div className="rounded bg-[#FAFAF7] p-2">
+                  <dt className="text-slate-500">Baseline Rank (Gap)</dt>
+                  <dd className="mt-0.5 text-sm font-bold text-slate-900">
+                    #{selectedEntry.baselineRank} (
+                    {formatSigned(selectedEntry.mispricingGap, 0)})
+                  </dd>
+                </div>
+                <div className="rounded bg-[#FAFAF7] p-2">
                   <dt className="text-slate-500">Pre-Game AdjEM</dt>
-                  <dd className="mt-0.5 text-sm font-bold text-slate-900">
-                    {formatSigned(selectedTeam.adj_em)} (#
-                    {selectedTeam.adj_em_rank})
-                  </dd>
-                </div>
-                <div className="rounded bg-[#FAFAF7] p-2">
-                  <dt className="text-slate-500">Human Rank Equiv</dt>
-                  <dd className="mt-0.5 text-sm font-bold text-slate-900">
-                    #{selectedTeam.human_rank_equiv ?? "—"} (Gap{" "}
-                    {formatSigned(selectedTeam.mispricing_gap ?? 0, 0)})
-                  </dd>
-                </div>
-                <div className="rounded bg-[#FAFAF7] p-2">
-                  <dt className="text-slate-500">AdjO / AdjD</dt>
                   <dd className="mt-0.5 font-semibold text-slate-900">
-                    {selectedTeam.adj_o.toFixed(1)} /{" "}
-                    {selectedTeam.adj_d.toFixed(1)}
+                    {formatSigned(selectedEntry.team.adj_em)} (#
+                    {selectedEntry.team.adj_em_rank})
                   </dd>
                 </div>
                 <div className="rounded bg-[#FAFAF7] p-2">
-                  <dt className="text-slate-500">Schedule SOS</dt>
+                  <dt className="text-slate-500">AdjO / AdjD · SOS</dt>
                   <dd className="mt-0.5 font-semibold text-slate-900">
-                    {formatSigned(selectedTeam.sos)} pts
-                  </dd>
-                </div>
-                <div className="rounded bg-[#FAFAF7] p-2">
-                  <dt className="text-slate-500">Bench Points Share</dt>
-                  <dd className="mt-0.5 font-semibold text-slate-900">
-                    {formatPct(selectedTeam.bench_points_share ?? 0)}
-                  </dd>
-                </div>
-                <div className="rounded bg-[#FAFAF7] p-2">
-                  <dt className="text-slate-500">Top-1 Scorer Share</dt>
-                  <dd className="mt-0.5 font-semibold text-slate-900">
-                    {formatPct(selectedTeam.top1_scoring_share ?? 0)}
+                    {selectedEntry.team.adj_o.toFixed(1)} /{" "}
+                    {selectedEntry.team.adj_d.toFixed(1)} ·{" "}
+                    {formatSigned(selectedEntry.team.sos)}
                   </dd>
                 </div>
               </dl>
+
+              {/* Roster & Scoring Shares */}
+              <div>
+                <p className="text-xs font-semibold text-slate-700 uppercase">
+                  Roster Continuity &amp; Usage Shares
+                </p>
+                <dl className="mt-1.5 grid grid-cols-2 gap-2 text-xs tabular-nums sm:grid-cols-3">
+                  <div className="rounded bg-[#FAFAF7] p-2">
+                    <dt className="text-slate-500">Returning</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-900">
+                      {formatPctOrDash(selectedEntry.team.returning_pts_share)}
+                    </dd>
+                  </div>
+                  <div className="rounded bg-[#FAFAF7] p-2">
+                    <dt className="text-slate-500">Transfer</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-900">
+                      {formatPctOrDash(selectedEntry.team.transfer_pts_share)}
+                    </dd>
+                  </div>
+                  <div className="rounded bg-[#FAFAF7] p-2">
+                    <dt className="text-slate-500">Newcomer</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-900">
+                      {formatPctOrDash(selectedEntry.team.newcomer_pts_share)}
+                    </dd>
+                  </div>
+                  <div className="rounded bg-[#FAFAF7] p-2">
+                    <dt className="text-slate-500">Bench Share</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-900">
+                      {formatPctOrDash(selectedEntry.team.bench_points_share)}
+                    </dd>
+                  </div>
+                  <div className="rounded bg-[#FAFAF7] p-2 sm:col-span-2">
+                    <dt className="text-slate-500">Top-1 Scorer Share</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-900">
+                      {formatPctOrDash(selectedEntry.team.top1_scoring_share)}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              {/* 10-Ingredient Percentiles */}
+              <div>
+                <p className="text-xs font-semibold text-slate-700 uppercase">
+                  10-Ingredient Percentiles (0–100)
+                </p>
+                <div className="mt-1.5 space-y-1.5">
+                  {INGREDIENT_ORDER.map((id) => {
+                    const pct =
+                      selectedEntry.team.ingredient_percentiles?.[id] ?? 50;
+                    const label = INGREDIENT_LABELS.get(id) ?? id;
+                    return (
+                      <div key={id} className="text-[11px] tabular-nums">
+                        <div className="flex justify-between text-slate-700">
+                          <span>{label}</span>
+                          <span className="font-semibold text-slate-900">
+                            {pct.toFixed(0)}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className="h-full rounded-full bg-[#0072B2]"
+                            style={{
+                              width: `${Math.max(0, Math.min(100, pct))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
 
               {teamMatchups.length > 0 && (
                 <div>
@@ -412,6 +766,9 @@ export function MispricingExplorer() {
         </div>
       </div>
 
+      {/* Inline 10-Season Purdue & Big Ten Spotlight when Big Ten / Purdue is selected */}
+      {showPurdueSpotlight && <PurdueSpotlight embedded />}
+
       {/* Notable Upsets & Disagreements Table */}
       <div className="mt-5 rounded-lg border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -428,7 +785,9 @@ export function MispricingExplorer() {
             <thead>
               <tr className="border-b border-slate-200 text-slate-500 uppercase">
                 <th className="py-2 pr-3 font-semibold">Date</th>
-                <th className="py-2 pr-3 font-semibold">Matchup (Away @ Home)</th>
+                <th className="py-2 pr-3 font-semibold">
+                  Matchup (Away @ Home)
+                </th>
                 <th className="py-2 pr-3 font-semibold tabular-nums">Score</th>
                 <th className="py-2 pr-3 font-semibold tabular-nums">
                   AP/Seed Home Prob
@@ -440,57 +799,70 @@ export function MispricingExplorer() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredMatchups.map((m) => (
-                <tr
-                  key={m.game_id}
-                  onClick={() => {
-                    const match = filteredTeams.find(
-                      (t) =>
-                        t.season === m.season &&
-                        (t.team_name === m.home_team ||
-                          t.team_name === m.away_team)
-                    );
-                    if (match) {
-                      setSelectedTeamKey(`${match.season}-${match.team_id}`);
-                    }
-                  }}
-                  className="cursor-pointer hover:bg-[#FAFAF7]"
-                >
-                  <td className="py-2 pr-3 text-slate-600 tabular-nums">
-                    {m.game_date}
-                  </td>
-                  <td className="py-2 pr-3 font-medium text-slate-900">
-                    {m.away_rank_or_seed != null && m.away_rank_or_seed !== 99
-                      ? `#${m.away_rank_or_seed}`
-                      : "UR"}{" "}
-                    {m.away_team} @{" "}
-                    {m.home_rank_or_seed != null && m.home_rank_or_seed !== 99
-                      ? `#${m.home_rank_or_seed}`
-                      : "UR"}{" "}
-                    {m.home_team}
-                  </td>
-                  <td className="py-2 pr-3 text-slate-700 tabular-nums">
-                    {m.away_score}–{m.home_score}
-                  </td>
-                  <td className="py-2 pr-3 text-slate-700 tabular-nums">
-                    {formatPct(m.ap_seed_home_prob)}
-                  </td>
-                  <td className="py-2 pr-3 font-semibold text-[#0072B2] tabular-nums">
-                    {formatPct(m.hybrid_roster_home_prob)}
-                  </td>
-                  <td className="py-2">
-                    <span
-                      className={`inline-block rounded px-2 py-0.5 text-[11px] font-semibold ${
-                        m.upset
-                          ? "bg-[#D55E00]/15 text-[#D55E00]"
-                          : "bg-[#009E73]/15 text-[#009E73]"
-                      }`}
-                    >
-                      {m.upset ? "Upset" : "Expected"}
-                    </span>
+              {filteredMatchups.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="py-4 text-center text-xs text-slate-500"
+                  >
+                    No logged AP/Tournament upset matchups for this filter.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredMatchups.map((m) => (
+                  <tr
+                    key={m.game_id}
+                    onClick={() => {
+                      const match = eligibleTeams.find(
+                        (e) =>
+                          e.team.season === m.season &&
+                          (e.team.team_name === m.home_team ||
+                            e.team.team_name === m.away_team)
+                      );
+                      if (match) {
+                        setSelectedTeamKey(
+                          `${match.team.season}-${match.team.team_id}`
+                        );
+                      }
+                    }}
+                    className="cursor-pointer hover:bg-[#FAFAF7]"
+                  >
+                    <td className="py-2 pr-3 text-slate-600 tabular-nums">
+                      {m.game_date}
+                    </td>
+                    <td className="py-2 pr-3 font-medium text-slate-900">
+                      {m.away_rank_or_seed != null && m.away_rank_or_seed !== 99
+                        ? `#${m.away_rank_or_seed}`
+                        : "UR"}{" "}
+                      {m.away_team} @{" "}
+                      {m.home_rank_or_seed != null && m.home_rank_or_seed !== 99
+                        ? `#${m.home_rank_or_seed}`
+                        : "UR"}{" "}
+                      {m.home_team}
+                    </td>
+                    <td className="py-2 pr-3 text-slate-700 tabular-nums">
+                      {m.away_score}–{m.home_score}
+                    </td>
+                    <td className="py-2 pr-3 text-slate-700 tabular-nums">
+                      {formatPct(m.ap_seed_home_prob)}
+                    </td>
+                    <td className="py-2 pr-3 font-semibold text-[#0072B2] tabular-nums">
+                      {formatPct(m.hybrid_roster_home_prob)}
+                    </td>
+                    <td className="py-2">
+                      <span
+                        className={`inline-block rounded px-2 py-0.5 text-[11px] font-semibold ${
+                          m.upset
+                            ? "bg-[#D55E00]/15 text-[#D55E00]"
+                            : "bg-[#009E73]/15 text-[#009E73]"
+                        }`}
+                      >
+                        {m.upset ? "Upset" : "Expected"}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
