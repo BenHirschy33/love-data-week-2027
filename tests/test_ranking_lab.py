@@ -11,6 +11,7 @@ import pytest
 from src.ranking_lab import (
     INGREDIENT_KEYS,
     N_INGREDIENTS,
+    _round_simplex_weights,
     compute_walkforward_win_pct,
     optimize_simplex_weights,
 )
@@ -53,3 +54,11 @@ def test_compute_walkforward_win_pct_zero_leakage() -> None:
     assert vals[1] == pytest.approx(1.0, abs=1e-12)
     assert vals[2] == pytest.approx(0.5, abs=1e-12)
     assert len(INGREDIENT_KEYS) == N_INGREDIENTS == 10
+
+
+def test_round_simplex_weights_exact_sum() -> None:
+    w = np.zeros(N_INGREDIENTS, dtype=np.float64)
+    w[:3] = 1.0 / 3.0
+    rounded = _round_simplex_weights(w, decimals=4)
+    assert sum(rounded.values()) == pytest.approx(1.0, abs=1e-12)
+    assert round(sum(rounded.values()), 4) == 1.0

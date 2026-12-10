@@ -843,9 +843,9 @@ def _build_all_team_seasons(
         .otherwise(None)
         .alias("_win_pct"),
         pl.when(pl.col("ap_rank").is_not_null())
-        .then(26.0 - pl.col("ap_rank").cast(pl.Float64))
+        .then(68.0 - pl.col("ap_rank").cast(pl.Float64))
         .when(pl.col("ncaa_seed").is_not_null())
-        .then(26.0 - pl.col("ncaa_seed").cast(pl.Float64))
+        .then(68.0 - ((pl.col("ncaa_seed").cast(pl.Float64) - 1.0) * 4.0 + 2.0))
         .otherwise(0.0)
         .alias("_ing_ap_seed_prior"),
         pl.col("adj_o").cast(pl.Float64).alias("_ing_off_eff"),
@@ -1219,7 +1219,11 @@ def run_benchmark_pipeline(
 
     purdue_spotlight_payload = _build_purdue_spotlight(team_seasons_df)
     ranking_lab_payload = build_ranking_lab_payload(
-        pred_18_26, games, config=league_config, eval_seasons=bench_config.eval_seasons
+        pred_18_26,
+        games,
+        reference_dataset=dataset,
+        config=league_config,
+        eval_seasons=bench_config.eval_seasons,
     )
 
     return {
