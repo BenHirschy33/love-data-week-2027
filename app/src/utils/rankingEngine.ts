@@ -1,0 +1,289 @@
+import type {
+  EvalGameRow,
+  IngredientId,
+  TeamSeasonRecord,
+  ValuationLabel,
+  WeightMap,
+} from "../types/data";
+
+/**
+ * Canonical ordered list of the 10 ranking ingredients, matching the
+ * column order of `EvalGameRow.d` in `ranking_lab.json`.
+ */
+export const INGREDIENT_ORDER: readonly IngredientId[] = [
+  "ap_seed_prior",
+  "win_pct",
+  "off_eff",
+  "def_eff",
+  "sos",
+  "consistency",
+  "bench_depth",
+  "star_power",
+  "homegrown_returning",
+  "transfer_experience",
+] as const;
+
+export type RankingMode = "ap_top25" | "ncaa_tournament" | "all_d1";
+
+export interface CustomEvaluationResult {
+  nGames: number;
+  accuracy: number | null;
+  confidenceError: number | null;
+  disagreementRate: number | null;
+  disagreementWinRate: number | null;
+  nDisagreements: number;
+}
+
+export interface RankedTeamEntry {
+  team: TeamSeasonRecord;
+  compositeScore: number;
+  customRank: number;
+  baselineRank: number;
+  mispricingGap: number;
+  valuation: ValuationLabel;
+}
+
+/**
+ * Rebalances a 10-ingredient percentage `WeightMap` so that setting `targetId`
+ * to `nextPct` keeps all locked weights fixed and scales all unlocked
+ * non-target weights proportionally to maintain an exact `100.0` total.
+ *
+ * Arithmetic is performed in integer tenths of a percent (`0..1000`) using
+ * largest-remainder allocation so the returned weights always sum to `100.0`.
+ */
+export function rebalanceWeightsTo100(
+  current: WeightMap,
+  targetId: IngredientId,
+  nextPct: number,
+  locked: ReadonlySet<IngredientId>
+): WeightMap {
+  const lockedOthers = INGREDIENT_ORDER.filter(
+    (id) => id !== targetId && locked.has(id)
+  );
+  const unlockedOthers = INGREDIENT_ORDER.filter(
+    (id) => id !== targetId && !locked.has(id)
+  );
+
+  const tenthsMap = {} as Record<IngredientId, number>;
+  let lockedTenthsSum = 0;
+
+  for (const id of lockedOthers) {
+    const t = Math.max(0, Math.min(1000, Math.round((current[id] ?? 0) * 10)));
+    tenthsMap[id] = t;
+    lockedTenthsSum += t;
+  }
+
+  const maxAllowedTenths = Math.max(0, 1000 - lockedTenthsSum);
+  const clampedNextTenths = Math.max(
+    0,
+    Math.min(maxAllowedTenths, Math.round(nextPct * 10))
+  );
+
+  const targetTenths =
+    unlockedOthers.length === 0 ? maxAllowedTenths : clampedNextTenths;
+  tenthsMap[targetId] = targetTenths;
+
+  const remainingTenths = Math.max(0, 1000 - lockedTenthsSum - targetTenths);
+
+  if (unlockedOthers.length > 0) {
+    const unlockedCurrentSum = unlockedOthers.reduce(
+      (acc, id) => acc + Math.max(0, current[id] ?? 0),
+      0
+    );
+
+    const ideals = unlockedOthers.map((id) =>
+      unlockedCurrentSum > 0
+        ? (Math.max(0, current[id] ?? 0) / unlockedCurrentSum) * remainingTenths
+        : remainingTenths / unlockedOthers.length
+    );
+
+    const floors = ideals.map((v) => Math.floor(v));
+    let deficit = remainingTenths - floors.reduce((a, b) => a + b, 0);
+
+    const orderByRemainder = unlockedOthers
+      .map((id, idx) => ({
+        id,
+        idx,
+        remainder: ideals[idx] - floors[idx],
+      }))
+      .sort((a, b) => b.remainder - a.remainder || a.idx - b.idx);
+
+    for (const item of orderByRemainder) {
+      if (deficit <= 0) break;
+      floors[item.idx] += 1;
+      deficit -= 1;
+    }
+
+    unlockedOthers.forEach((id, idx) => {
+      tenthsMap[id] = floors[idx];
+    });
+  }
+
+  const result = {} as WeightMap;
+  for (const id of INGREDIENT_ORDER) {
+    result[id] = tenthsMap[id] / 10;
+  }
+  return result;
+}
+
+/**
+ * Returns a `WeightMap` with `100` assigned to `targetId` and `0` to all
+ * other ingredients.
+ */
+export function soloWeightMap(targetId: IngredientId): WeightMap {
+  const result = {} as WeightMap;
+  for (const id of INGREDIENT_ORDER) {
+    result[id] = id === targetId ? 100 : 0;
+  }
+  return result;
+}
+
+/**
+ * Evaluates a percentage `WeightMap` (`0..100`) against pre-game standardized
+ * differential rows (`EvalGameRow[]`), returning accuracy, Confidence Error
+ * (Brier score), and disagreement statistics relative to the AP / seed prior.
+ */
+export function evaluateCustomWeights(
+  games: EvalGameRow[],
+  weights: WeightMap,
+  logitScale = 1.35,
+  hcaLogit = 0.55,
+  filterFn?: (g: EvalGameRow) => boolean
+): CustomEvaluationResult {
+  const filtered = filterFn ? games.filter(filterFn) : games;
+  const nGames = filtered.length;
+
+  if (nGames === 0) {
+    return {
+      nGames: 0,
+      accuracy: null,
+      confidenceError: null,
+      disagreementRate: null,
+      disagreementWinRate: null,
+      nDisagreements: 0,
+    };
+  }
+
+  const wFrac = INGREDIENT_ORDER.map((id) => (weights[id] ?? 0) / 100);
+
+  let correct = 0;
+  let brierSum = 0;
+  let nDisagreements = 0;
+  let disagreementWins = 0;
+
+  for (const g of filtered) {
+    let dot = 0;
+    for (let i = 0; i < INGREDIENT_ORDER.length; i += 1) {
+      dot += (g.d[i] ?? 0) * wFrac[i];
+    }
+    const logit = logitScale * dot + hcaLogit * g.hca;
+    const rawProb = 1 / (1 + Math.exp(-logit));
+    const predProb = Math.min(1 - 1e-15, Math.max(1e-15, rawProb));
+
+    const predHome = predProb >= 0.5 ? 1 : 0;
+    if (predHome === g.home_win) {
+      correct += 1;
+    }
+    brierSum += (predProb - g.home_win) ** 2;
+
+    const apPick = g.ap_seed_home_prob >= 0.5 ? 1 : 0;
+    if (predHome !== apPick) {
+      nDisagreements += 1;
+      if (predHome === g.home_win) {
+        disagreementWins += 1;
+      }
+    }
+  }
+
+  return {
+    nGames,
+    accuracy: correct / nGames,
+    confidenceError: brierSum / nGames,
+    disagreementRate: nDisagreements / nGames,
+    disagreementWinRate:
+      nDisagreements > 0 ? disagreementWins / nDisagreements : null,
+    nDisagreements,
+  };
+}
+
+/**
+ * Ranks teams within each season using their `ingredient_percentiles` (0–100)
+ * weighted by `weights` (0–100), and compares the resulting `customRank`
+ * against the mode-appropriate `baselineRank` to classify mispricing.
+ */
+export function rankTeamsWithWeights(
+  teams: TeamSeasonRecord[],
+  weights: WeightMap,
+  mode: RankingMode
+): RankedTeamEntry[] {
+  const filtered = teams.filter((team) => {
+    if (mode === "ap_top25") return team.ap_rank !== null;
+    if (mode === "ncaa_tournament") return team.ncaa_seed !== null;
+    return true;
+  });
+
+  const bySeason = new Map<number, TeamSeasonRecord[]>();
+  for (const team of filtered) {
+    const list = bySeason.get(team.season);
+    if (list) {
+      list.push(team);
+    } else {
+      bySeason.set(team.season, [team]);
+    }
+  }
+
+  const ranked: RankedTeamEntry[] = [];
+  const seasons = Array.from(bySeason.keys()).sort((a, b) => b - a);
+
+  for (const season of seasons) {
+    const seasonTeams = bySeason.get(season) ?? [];
+    const scored = seasonTeams.map((team) => {
+      let compositeScore = 0;
+      for (const id of INGREDIENT_ORDER) {
+        const pct = team.ingredient_percentiles?.[id] ?? 50;
+        const w = (weights[id] ?? 0) / 100;
+        compositeScore += pct * w;
+      }
+      return { team, compositeScore };
+    });
+
+    scored.sort(
+      (a, b) =>
+        b.compositeScore - a.compositeScore ||
+        b.team.adj_em - a.team.adj_em ||
+        a.team.team_name.localeCompare(b.team.team_name)
+    );
+
+    scored.forEach(({ team, compositeScore }, idx) => {
+      const customRank = idx + 1;
+      let baselineRank: number;
+      if (mode === "ap_top25") {
+        baselineRank = team.ap_rank ?? customRank;
+      } else if (mode === "ncaa_tournament") {
+        baselineRank =
+          team.ncaa_seed !== null ? (team.ncaa_seed - 1) * 4 + 2 : customRank;
+      } else {
+        baselineRank = team.ap_rank ?? team.win_pct_rank ?? customRank;
+      }
+
+      const mispricingGap = baselineRank - customRank;
+      let valuation: ValuationLabel = "fairly_valued";
+      if (mispricingGap >= 5) {
+        valuation = "undervalued";
+      } else if (mispricingGap <= -5) {
+        valuation = "overvalued";
+      }
+
+      ranked.push({
+        team,
+        compositeScore,
+        customRank,
+        baselineRank,
+        mispricingGap,
+        valuation,
+      });
+    });
+  }
+
+  return ranked;
+}

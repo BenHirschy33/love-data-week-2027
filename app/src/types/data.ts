@@ -79,6 +79,72 @@ export interface BenchmarkSummary {
 
 export type ValuationLabel = "undervalued" | "fairly_valued" | "overvalued";
 
+export type IngredientId =
+  | "ap_seed_prior"
+  | "win_pct"
+  | "off_eff"
+  | "def_eff"
+  | "sos"
+  | "consistency"
+  | "bench_depth"
+  | "star_power"
+  | "homegrown_returning"
+  | "transfer_experience";
+
+export type WeightMap = Record<IngredientId, number>;
+
+export interface IngredientMeta {
+  key: IngredientId;
+  label: string;
+  category: string;
+  description: string;
+  direction: string;
+  raw_col: string;
+}
+
+export interface RankingPresetMetrics {
+  n_games: number;
+  accuracy: number | null;
+  brier_score: number | null;
+  log_loss: number | null;
+  disagreement_rate: number | null;
+  disagreement_win_rate: number | null;
+}
+
+export interface RankingPreset {
+  label: string;
+  description: string;
+  weights: WeightMap;
+  metrics: RankingPresetMetrics;
+}
+
+export interface SoloBenchmark {
+  ranked_and_tourney: RankingPresetMetrics;
+  march_madness: RankingPresetMetrics;
+}
+
+export interface EvalGameRow {
+  season: number;
+  is_tourney: boolean;
+  is_power_conf: boolean;
+  hca: number;
+  home_win: 0 | 1;
+  ap_seed_home_prob: number;
+  d: number[];
+}
+
+export interface RankingLabContract {
+  eval_seasons: number[];
+  calibration: {
+    logit_scale: number;
+    hca_coef: number;
+  };
+  ingredients: IngredientMeta[];
+  presets: Record<string, RankingPreset>;
+  solo_benchmarks: Record<IngredientId, SoloBenchmark>;
+  eval_games: EvalGameRow[];
+}
+
 export interface TeamSeasonRecord {
   abbreviation: string;
   adj_d: number;
@@ -86,29 +152,36 @@ export interface TeamSeasonRecord {
   adj_em_rank: number;
   adj_o: number;
   ap_rank: number | null;
+  avg_d1_experience: number;
   bench_points_share: number;
   bt_adj_em_snapshot: number | null;
   bt_rank_snapshot: number | null;
   conference: string;
   human_rank_equiv: number;
+  ingredient_percentiles: Record<IngredientId, number>;
   logo: string | null;
   losses: number;
   mispricing_gap: number;
   ncaa_seed: number | null;
   net_eff_std: number;
+  newcomer_pts_share: number;
+  returning_pts_share: number;
   scoring_hhi: number;
   season: number;
   sos: number;
   team_id: number;
   team_name: string;
   top1_scoring_share: number;
+  transfer_pts_share: number;
   valuation: ValuationLabel;
   win_pct: number;
+  win_pct_rank: number;
   wins: number;
   source?: "team_seasons" | "purdue_spotlight";
 }
 
 export interface TeamSeasonsContract {
+  all_seasons?: number[];
   eval_seasons: number[];
   teams: TeamSeasonRecord[];
 }
