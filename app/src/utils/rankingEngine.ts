@@ -68,15 +68,17 @@ export function rebalanceWeightsTo100(
   let lockedTenthsSum = 0;
 
   for (const id of lockedOthers) {
-    const t = Math.max(0, Math.min(1000, Math.round((current[id] ?? 0) * 10)));
+    const raw = Number.isFinite(current[id]) ? current[id] : 0;
+    const t = Math.max(0, Math.min(1000 - lockedTenthsSum, Math.round(raw * 10)));
     tenthsMap[id] = t;
     lockedTenthsSum += t;
   }
 
   const maxAllowedTenths = Math.max(0, 1000 - lockedTenthsSum);
+  const safeNextPct = Number.isFinite(nextPct) ? nextPct : 0;
   const clampedNextTenths = Math.max(
     0,
-    Math.min(maxAllowedTenths, Math.round(nextPct * 10))
+    Math.min(maxAllowedTenths, Math.round(safeNextPct * 10))
   );
 
   const targetTenths =
@@ -86,14 +88,14 @@ export function rebalanceWeightsTo100(
   const remainingTenths = Math.max(0, 1000 - lockedTenthsSum - targetTenths);
 
   if (unlockedOthers.length > 0) {
-    const unlockedCurrentSum = unlockedOthers.reduce(
-      (acc, id) => acc + Math.max(0, current[id] ?? 0),
-      0
+    const safeUnlocked = unlockedOthers.map((id) =>
+      Number.isFinite(current[id]) ? Math.max(0, current[id]) : 0
     );
+    const unlockedCurrentSum = safeUnlocked.reduce((acc, v) => acc + v, 0);
 
-    const ideals = unlockedOthers.map((id) =>
+    const ideals = safeUnlocked.map((val) =>
       unlockedCurrentSum > 0
-        ? (Math.max(0, current[id] ?? 0) / unlockedCurrentSum) * remainingTenths
+        ? (val / unlockedCurrentSum) * remainingTenths
         : remainingTenths / unlockedOthers.length
     );
 
@@ -247,12 +249,16 @@ export function rankTeamsWithWeights(
       return { team, compositeScore };
     });
 
-    scored.sort(
-      (a, b) =>
-        b.compositeScore - a.compositeScore ||
+    scored.sort((a, b) => {
+      const scoreDiff = b.compositeScore - a.compositeScore;
+      if (Math.abs(scoreDiff) > 1e-9) {
+        return scoreDiff;
+      }
+      return (
         b.team.adj_em - a.team.adj_em ||
         a.team.team_name.localeCompare(b.team.team_name)
-    );
+      );
+    });
 
     scored.forEach(({ team, compositeScore }, idx) => {
       const customRank = idx + 1;
@@ -263,7 +269,7 @@ export function rankTeamsWithWeights(
         baselineRank =
           team.ncaa_seed !== null ? (team.ncaa_seed - 1) * 4 + 2 : customRank;
       } else {
-        baselineRank = team.ap_rank ?? team.win_pct_rank ?? customRank;
+        baselineRank = team.win_pct_rank ?? customRank;
       }
 
       const mispricingGap = baselineRank - customRank;

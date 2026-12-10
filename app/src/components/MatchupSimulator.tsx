@@ -341,14 +341,15 @@ export function MatchupSimulator() {
                       Bench Points Share
                     </td>
                     <td className="py-2 pr-3">
-                      {formatPct(teamA.bench_points_share)}
+                      {formatPct(teamA.bench_points_share ?? 0)}
                     </td>
                     <td className="py-2 pr-3">
-                      {formatPct(teamB.bench_points_share)}
+                      {formatPct(teamB.bench_points_share ?? 0)}
                     </td>
                     <td className="py-2 font-semibold">
                       {formatSigned(
-                        (teamA.bench_points_share - teamB.bench_points_share) *
+                        ((teamA.bench_points_share ?? 0) -
+                          (teamB.bench_points_share ?? 0)) *
                           100
                       )}{" "}
                       pp
@@ -359,16 +360,17 @@ export function MatchupSimulator() {
                       Top-1 Scorer Share / Scoring HHI
                     </td>
                     <td className="py-2 pr-3">
-                      {formatPct(teamA.top1_scoring_share)} /{" "}
-                      {teamA.scoring_hhi.toFixed(3)}
+                      {formatPct(teamA.top1_scoring_share ?? 0)} /{" "}
+                      {(teamA.scoring_hhi ?? 0).toFixed(3)}
                     </td>
                     <td className="py-2 pr-3">
-                      {formatPct(teamB.top1_scoring_share)} /{" "}
-                      {teamB.scoring_hhi.toFixed(3)}
+                      {formatPct(teamB.top1_scoring_share ?? 0)} /{" "}
+                      {(teamB.scoring_hhi ?? 0).toFixed(3)}
                     </td>
                     <td className="py-2 font-semibold">
                       {formatSigned(
-                        (teamA.top1_scoring_share - teamB.top1_scoring_share) *
+                        ((teamA.top1_scoring_share ?? 0) -
+                          (teamB.top1_scoring_share ?? 0)) *
                           100
                       )}{" "}
                       pp

@@ -89,6 +89,27 @@ describe("rebalanceWeightsTo100", () => {
       }
     }
   });
+
+  it("handles NaN/non-finite inputs and over-budget locked weights safely", () => {
+    const badWeights: WeightMap = {
+      ...equalWeights(),
+      ap_seed_prior: 70,
+      win_pct: 60,
+      off_eff: Number.NaN,
+    };
+    const locked = new Set<IngredientId>(["ap_seed_prior", "win_pct"]);
+
+    const result = rebalanceWeightsTo100(
+      badWeights,
+      "def_eff",
+      Number.NaN,
+      locked
+    );
+    expect(result.def_eff).toBe(0);
+    expect(result.ap_seed_prior).toBe(70);
+    expect(result.win_pct).toBe(30);
+    expect(sumWeights(result)).toBeCloseTo(100, 6);
+  });
 });
 
 describe("soloWeightMap", () => {
@@ -202,5 +223,16 @@ describe("rankTeamsWithWeights", () => {
     expect(["undervalued", "fairly_valued", "overvalued"]).toContain(
       purdue2026!.valuation
     );
+  });
+
+  it("assigns unique baselineRank values per season in all_d1 mode", () => {
+    const allD1 = rankTeamsWithWeights(
+      teamSeasonsData.teams,
+      optimalPct,
+      "all_d1"
+    );
+    const season2026 = allD1.filter((entry) => entry.team.season === 2026);
+    const baselineRanks = season2026.map((entry) => entry.baselineRank);
+    expect(new Set(baselineRanks).size).toBe(season2026.length);
   });
 });

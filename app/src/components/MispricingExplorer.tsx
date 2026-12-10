@@ -15,12 +15,14 @@ const VALUATION_COLORS: Record<ValuationLabel, string> = {
   undervalued: "#009E73",
   fairly_valued: "#0072B2",
   overvalued: "#D55E00",
+  unranked: "#64748B",
 };
 
 const VALUATION_LABELS: Record<ValuationLabel, string> = {
   undervalued: "Undervalued by Polls/Seeds",
   fairly_valued: "Fairly Valued",
   overvalued: "Overvalued by Polls/Seeds",
+  unranked: "Unranked",
 };
 
 export function MispricingExplorer() {
@@ -108,7 +110,7 @@ export function MispricingExplorer() {
             `Conference: ${t.conference} (${t.wins}-${t.losses})`,
             `Human Rank/Seed Equiv: #${t.human_rank_equiv}`,
             `Pre-Game AdjEM Rank: #${t.adj_em_rank} (${formatSigned(t.adj_em)} pts/100)`,
-            `Mispricing Gap: ${formatSigned(t.mispricing_gap, 0)} spots`,
+            `Mispricing Gap: ${formatSigned(t.mispricing_gap ?? 0, 0)} spots`,
           ].join("<br/>");
         },
       },
@@ -339,8 +341,8 @@ export function MispricingExplorer() {
                 <div className="rounded bg-[#FAFAF7] p-2">
                   <dt className="text-slate-500">Human Rank Equiv</dt>
                   <dd className="mt-0.5 text-sm font-bold text-slate-900">
-                    #{selectedTeam.human_rank_equiv} (Gap{" "}
-                    {formatSigned(selectedTeam.mispricing_gap, 0)})
+                    #{selectedTeam.human_rank_equiv ?? "—"} (Gap{" "}
+                    {formatSigned(selectedTeam.mispricing_gap ?? 0, 0)})
                   </dd>
                 </div>
                 <div className="rounded bg-[#FAFAF7] p-2">
@@ -359,13 +361,13 @@ export function MispricingExplorer() {
                 <div className="rounded bg-[#FAFAF7] p-2">
                   <dt className="text-slate-500">Bench Points Share</dt>
                   <dd className="mt-0.5 font-semibold text-slate-900">
-                    {formatPct(selectedTeam.bench_points_share)}
+                    {formatPct(selectedTeam.bench_points_share ?? 0)}
                   </dd>
                 </div>
                 <div className="rounded bg-[#FAFAF7] p-2">
                   <dt className="text-slate-500">Top-1 Scorer Share</dt>
                   <dd className="mt-0.5 font-semibold text-slate-900">
-                    {formatPct(selectedTeam.top1_scoring_share)}
+                    {formatPct(selectedTeam.top1_scoring_share ?? 0)}
                   </dd>
                 </div>
               </dl>

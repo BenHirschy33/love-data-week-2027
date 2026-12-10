@@ -77,7 +77,11 @@ export interface BenchmarkSummary {
   tourney_eval_seasons: number[];
 }
 
-export type ValuationLabel = "undervalued" | "fairly_valued" | "overvalued";
+export type ValuationLabel =
+  | "undervalued"
+  | "fairly_valued"
+  | "overvalued"
+  | "unranked";
 
 export type IngredientId =
   | "ap_seed_prior"
@@ -146,36 +150,37 @@ export interface RankingLabContract {
 }
 
 export interface TeamSeasonRecord {
-  abbreviation: string;
+  abbreviation: string | null;
   adj_d: number;
   adj_em: number;
   adj_em_rank: number;
   adj_o: number;
   ap_rank: number | null;
-  avg_d1_experience: number;
-  bench_points_share: number;
+  avg_d1_experience: number | null;
+  bench_points_share: number | null;
   bt_adj_em_snapshot: number | null;
   bt_rank_snapshot: number | null;
-  conference: string;
-  human_rank_equiv: number;
+  conference: string | null;
+  human_rank_equiv: number | null;
   ingredient_percentiles: Record<IngredientId, number>;
   logo: string | null;
   losses: number;
-  mispricing_gap: number;
+  made_ncaa_tournament?: boolean;
+  mispricing_gap: number | null;
   ncaa_seed: number | null;
-  net_eff_std: number;
-  newcomer_pts_share: number;
-  returning_pts_share: number;
-  scoring_hhi: number;
+  net_eff_std: number | null;
+  newcomer_pts_share: number | null;
+  returning_pts_share: number | null;
+  scoring_hhi: number | null;
   season: number;
   sos: number;
   team_id: number;
   team_name: string;
-  top1_scoring_share: number;
-  transfer_pts_share: number;
+  top1_scoring_share: number | null;
+  transfer_pts_share: number | null;
   valuation: ValuationLabel;
-  win_pct: number;
-  win_pct_rank: number;
+  win_pct: number | null;
+  win_pct_rank: number | null;
   wins: number;
   source?: "team_seasons" | "purdue_spotlight";
 }

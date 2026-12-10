@@ -60,8 +60,8 @@ export function filterMispricingTeams(
     if (
       query.length > 0 &&
       !team.team_name.toLowerCase().includes(query) &&
-      !team.abbreviation.toLowerCase().includes(query) &&
-      !team.conference.toLowerCase().includes(query)
+      !(team.abbreviation ?? "").toLowerCase().includes(query) &&
+      !(team.conference ?? "").toLowerCase().includes(query)
     ) {
       return false;
     }
@@ -123,8 +123,10 @@ export function simulateMatchup(
 
   // Small roster depth & volatility edge consistent with the hybrid model's
   // pre-game bench depth and net efficiency stability terms.
-  const benchEdge = (teamA.bench_points_share - teamB.bench_points_share) * 4.5;
-  const stdEdge = (teamB.net_eff_std - teamA.net_eff_std) * 0.05;
+  const benchEdge =
+    ((teamA.bench_points_share ?? 0) - (teamB.bench_points_share ?? 0)) * 4.5;
+  const stdEdge =
+    ((teamB.net_eff_std ?? 0) - (teamA.net_eff_std ?? 0)) * 0.05;
   const rosterStabilityEdgeA = benchEdge + stdEdge;
 
   // Scale AdjEM differential to expected ~68-possession game margin + HCA
