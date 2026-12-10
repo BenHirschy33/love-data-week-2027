@@ -36,11 +36,24 @@ test.describe("NCAAW Mispricing & Benchmark App", () => {
       expect(box!.height).toBeGreaterThan(100);
     }
 
-    // Interactive filter check: season + conference + search
-    await page.getByLabel("Season", { exact: true }).selectOption("2025");
-    await page.getByLabel("Conference").selectOption("Big Ten");
-    await page.getByLabel("Team Search").fill("UCLA");
-    await expect(page.getByText(/UCLA Bruins/i).first()).toBeVisible();
+    // Interactive filter check: season + conference + eligible team dropdown
+    await page.getByLabel(/1\. Season/i).selectOption("2025");
+    await page.getByLabel(/2\. Conference/i).selectOption("Big Ten");
+    const teamSelect = page.getByLabel(/3\. Eligible Team/i);
+    const uclaOption = await teamSelect
+      .locator("option", { hasText: /UCLA Bruins/i })
+      .first()
+      .getAttribute("value");
+    expect(uclaOption).not.toBeNull();
+    await teamSelect.selectOption(uclaOption!);
+    await expect(
+      page
+        .getByTestId("team-mispricing-profile")
+        .getByText(/UCLA Bruins/i)
+        .first()
+    ).toBeVisible();
+    // Reset conference to ALL so core canvas count remains 4 before toggling Hero spotlight
+    await page.getByLabel(/2\. Conference/i).selectOption("ALL");
 
     // Matchup Simulator check: changing Team B updates win probability
     const probABefore = await page.getByTestId("sim-prob-a").innerText();

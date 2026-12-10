@@ -8,7 +8,11 @@ import {
 } from "../utils/analytics";
 import { EChart } from "./EChart";
 
-export function PurdueSpotlight() {
+export interface PurdueSpotlightProps {
+  embedded?: boolean;
+}
+
+export function PurdueSpotlight({ embedded = false }: PurdueSpotlightProps = {}) {
   const orderedSeasons = useMemo(
     () => [...purdueSpotlightData.seasons].sort((a, b) => a.season - b.season),
     []
@@ -224,12 +228,20 @@ export function PurdueSpotlight() {
 
   return (
     <section
-      id="purdue-spotlight"
+      id={embedded ? "purdue-spotlight-inline" : "purdue-spotlight"}
       data-testid="purdue-spotlight-section"
       aria-label="Purdue and Big Ten Trajectory Spotlight"
-      className="border-b border-[#9D824A]/40 bg-[#F6F3EC]"
+      className={
+        embedded
+          ? "mt-5 rounded-xl border border-[#9D824A]/40 bg-[#F6F3EC] p-4 sm:p-5"
+          : "border-b border-[#9D824A]/40 bg-[#F6F3EC]"
+      }
     >
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      <div
+        className={
+          embedded ? "" : "mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
+        }
+      >
         {/* Boilermaker Editorial Banner */}
         <div className="rounded-xl border border-[#9D824A]/50 bg-[#18181B] px-5 py-4 text-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3">
