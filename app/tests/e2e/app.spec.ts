@@ -47,7 +47,10 @@ test.describe("NCAAW Mispricing & Benchmark App", () => {
     expect(uclaOption).not.toBeNull();
     await teamSelect.selectOption(uclaOption!);
     await expect(
-      page.getByTestId("team-mispricing-profile").getByText(/UCLA Bruins/i)
+      page
+        .getByTestId("team-mispricing-profile")
+        .getByText(/UCLA Bruins/i)
+        .first()
     ).toBeVisible();
     // Reset conference to ALL so core canvas count remains 4 before toggling Hero spotlight
     await page.getByLabel(/2\. Conference/i).selectOption("ALL");
