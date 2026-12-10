@@ -30,6 +30,13 @@ describe("MispricingExplorer", () => {
 
     expect(screen.queryByTestId("conference-mispricing-summary")).not.toBeInTheDocument();
     expect(screen.queryByTestId("purdue-spotlight-section")).not.toBeInTheDocument();
+
+    const profile = screen.getByTestId("team-mispricing-profile");
+    const scoreMatch = profile.textContent?.match(/Custom Rank \(Score\)#\d+\s*\((\d+\.\d+)\)/);
+    expect(scoreMatch).not.toBeNull();
+    const compositeScore = Number(scoreMatch![1]);
+    expect(compositeScore).toBeGreaterThan(10);
+    expect(compositeScore).toBeLessThanOrEqual(100);
   });
 
   it("renders Conference Mispricing Summary and filters Eligible Team dropdown when a conference is selected", () => {

@@ -9,6 +9,7 @@ import type { ValuationLabel, WeightMap } from "../types/data";
 import { formatPct, formatSigned } from "../utils/analytics";
 import {
   INGREDIENT_ORDER,
+  presetWeightsToPercent,
   rankTeamsWithWeights,
   type RankedTeamEntry,
   type RankingMode,
@@ -21,8 +22,9 @@ export interface MispricingExplorerProps {
   purdueJumpSignal?: number;
 }
 
-const DEFAULT_WEIGHTS: WeightMap =
-  rankingLabData.presets.ranked_and_tourney.weights;
+const DEFAULT_WEIGHTS: WeightMap = presetWeightsToPercent(
+  rankingLabData.presets.ranked_and_tourney.weights
+);
 
 const VALUATION_COLORS: Record<ValuationLabel, string> = {
   undervalued: "#009E73",
@@ -246,9 +248,6 @@ export function MispricingExplorer({
       "overvalued",
       "unranked",
     ];
-    const selectedId = selectedEntry
-      ? `${selectedEntry.team.season}-${selectedEntry.team.team_id}`
-      : null;
 
     const baseSeries = seriesByValuation.map((val) => ({
       name: VALUATION_LABELS[val],
@@ -294,8 +293,6 @@ export function MispricingExplorer({
         ]
       : [];
 
-    void selectedId;
-
     return {
       grid: { top: 48, right: 24, bottom: 56, left: 64 },
       tooltip: {
@@ -313,7 +310,7 @@ export function MispricingExplorer({
           const t = e.team;
           return [
             `<strong>${t.team_name} (${t.season})</strong>`,
-            `Conference: ${t.conference} (${t.wins}-${t.losses})`,
+            `Conference: ${t.conference ?? "Unlisted"} (${t.wins}-${t.losses})`,
             `Custom Rank: #${e.customRank} (Score ${e.compositeScore.toFixed(1)})`,
             `Baseline Rank: #${e.baselineRank}`,
             `Mispricing Gap: ${formatSigned(e.mispricingGap, 0)} spots`,
@@ -610,7 +607,7 @@ export function MispricingExplorer({
                   </p>
                   <p className="text-xs text-slate-600">
                     {selectedEntry.team.season} ·{" "}
-                    {selectedEntry.team.conference} ·{" "}
+                    {selectedEntry.team.conference ?? "Unlisted"} ·{" "}
                     <span className="tabular-nums">
                       {selectedEntry.team.wins}-{selectedEntry.team.losses}
                     </span>
