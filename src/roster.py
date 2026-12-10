@@ -66,11 +66,100 @@ def compute_rolling_net_eff_std(team_box: pl.DataFrame) -> pl.DataFrame:
     ).select(["season", "team_id", "game_date", "net_eff_std"])
 
 
+def compute_athlete_prior_history(game_box_all_seasons: pl.DataFrame) -> pl.DataFrame:
+    """Compute strictly prior-season (`< season`) transfer/returning continuity per athlete-team.
+
+    Scans `athlete_id` x `team_id` appearances (filtering `did_not_play == False`, and
+    requiring `points > 0` or `minutes > 0` when `minutes` is present) across all seasons
+    in `game_box_all_seasons`.
+
+    For each `(season, team_id, athlete_id)` appearing in a season `S`, determines strictly
+    from seasons `< S`:
+        - `is_returning`: played for `team_id` in any season `< S`
+        - `is_transfer`: not on `team_id` in `< S`, but played for another team in `< S`
+        - `is_newcomer`: never appeared in any season `< S`
+        - `prior_d1_seasons`: count of distinct seasons `< S` in which `athlete_id` appeared
+    """
+    schema: dict[str, pl.DataType] = {
+        "season": pl.Int64,
+        "team_id": pl.Int64,
+        "athlete_id": pl.Int64,
+        "is_returning": pl.Boolean,
+        "is_transfer": pl.Boolean,
+        "is_newcomer": pl.Boolean,
+        "prior_d1_seasons": pl.Int64,
+    }
+    if game_box_all_seasons.is_empty():
+        return pl.DataFrame(schema=schema)
+
+    active = game_box_all_seasons.filter(pl.col("did_not_play") == False)  # noqa: E712
+    if "minutes" in active.columns:
+        active = active.filter(
+            (pl.col("points").fill_null(0) > 0) | (pl.col("minutes").fill_null(0) > 0)
+        )
+    if active.is_empty():
+        return pl.DataFrame(schema=schema)
+
+    appearances = (
+        active.select(
+            pl.col("athlete_id").cast(pl.Int64),
+            pl.col("season").cast(pl.Int64),
+            pl.col("team_id").cast(pl.Int64),
+        )
+        .drop_nulls()
+        .unique()
+        .sort(["athlete_id", "season", "team_id"])
+    )
+
+    athletes = appearances["athlete_id"].to_list()
+    seasons = appearances["season"].to_list()
+    teams = appearances["team_id"].to_list()
+
+    n = len(athletes)
+    records: list[dict[str, object]] = []
+    idx = 0
+    while idx < n:
+        cur_athlete = athletes[idx]
+        prior_seasons: set[int] = set()
+        prior_teams: set[int] = set()
+
+        while idx < n and athletes[idx] == cur_athlete:
+            cur_season = seasons[idx]
+            season_teams: list[int] = []
+            while idx < n and athletes[idx] == cur_athlete and seasons[idx] == cur_season:
+                tid = teams[idx]
+                played_this_team = tid in prior_teams
+                played_any_prior = len(prior_seasons) > 0
+                is_ret = played_this_team
+                is_xfr = (not played_this_team) and played_any_prior
+                is_new = not played_any_prior
+
+                records.append(
+                    {
+                        "season": int(cur_season),
+                        "team_id": int(tid),
+                        "athlete_id": int(cur_athlete),
+                        "is_returning": is_ret,
+                        "is_transfer": is_xfr,
+                        "is_newcomer": is_new,
+                        "prior_d1_seasons": len(prior_seasons),
+                    }
+                )
+                season_teams.append(tid)
+                idx += 1
+
+            prior_seasons.add(cur_season)
+            prior_teams.update(season_teams)
+
+    return pl.DataFrame(records, schema=schema).sort(["season", "team_id", "athlete_id"])
+
+
 def compute_walkforward_roster_features(
     game_box: pl.DataFrame,
     team_box: pl.DataFrame | None = None,
+    athlete_history: pl.DataFrame | None = None,
 ) -> pl.DataFrame:
-    """Compute strictly pre-game (`game_date < t`) roster concentration features.
+    """Compute strictly pre-game (`game_date < t`) roster concentration & continuity features.
 
     Filters `did_not_play == False` defensively and aggregates player points
     strictly prior to `game_date` within each `(season, team_id)`.
@@ -78,7 +167,8 @@ def compute_walkforward_roster_features(
     Columns returned:
         `season`, `team_id`, `game_date`, `top1_scoring_share`,
         `top2_scoring_share`, `scoring_hhi`, `bench_points_share`,
-        and (if `team_box` is provided) `net_eff_std`.
+        `returning_pts_share`, `transfer_pts_share`, `newcomer_pts_share`,
+        `avg_d1_experience`, and (if `team_box` is provided) `net_eff_std`.
     """
     empty_schema: dict[str, pl.DataType] = {
         "season": pl.Int64,
@@ -88,6 +178,10 @@ def compute_walkforward_roster_features(
         "top2_scoring_share": pl.Float64,
         "scoring_hhi": pl.Float64,
         "bench_points_share": pl.Float64,
+        "returning_pts_share": pl.Float64,
+        "transfer_pts_share": pl.Float64,
+        "newcomer_pts_share": pl.Float64,
+        "avg_d1_experience": pl.Float64,
     }
     if team_box is not None:
         empty_schema["net_eff_std"] = pl.Float64
@@ -99,17 +193,46 @@ def compute_walkforward_roster_features(
     if active.is_empty():
         return pl.DataFrame(schema=empty_schema)
 
+    if athlete_history is None:
+        athlete_history = compute_athlete_prior_history(active)
+
     # Aggregate to unique (season, team_id, game_date, athlete_id) so same-day
     # entries are combined and cannot leak across players on the same date.
     starter_expr = (
         pl.col("starter").fill_null(False).any() if "starter" in active.columns else pl.lit(False)
     )
     daily_player = (
-        active.with_columns(pl.col("points").fill_null(0).cast(pl.Float64).alias("_pts"))
+        active.with_columns(
+            pl.col("points").fill_null(0).cast(pl.Float64).alias("_pts"),
+            pl.col("season").cast(pl.Int64),
+            pl.col("team_id").cast(pl.Int64),
+            pl.col("athlete_id").cast(pl.Int64),
+        )
         .group_by(["season", "team_id", "game_date", "athlete_id"])
         .agg(
             pl.col("_pts").sum().alias("pts"),
             starter_expr.alias("is_starter"),
+        )
+        .join(
+            athlete_history.select(
+                [
+                    "season",
+                    "team_id",
+                    "athlete_id",
+                    "is_returning",
+                    "is_transfer",
+                    "is_newcomer",
+                    "prior_d1_seasons",
+                ]
+            ),
+            on=["season", "team_id", "athlete_id"],
+            how="left",
+        )
+        .with_columns(
+            pl.col("is_returning").fill_null(False),
+            pl.col("is_transfer").fill_null(False),
+            pl.col("is_newcomer").fill_null(True),
+            pl.col("prior_d1_seasons").fill_null(0).cast(pl.Float64),
         )
         .sort(["season", "team_id", "game_date", "athlete_id"])
     )
@@ -120,6 +243,10 @@ def compute_walkforward_roster_features(
     athletes = daily_player["athlete_id"].to_list()
     pts_arr = daily_player["pts"].to_numpy()
     starter_arr = daily_player["is_starter"].to_numpy()
+    ret_arr = daily_player["is_returning"].to_numpy()
+    xfr_arr = daily_player["is_transfer"].to_numpy()
+    new_arr = daily_player["is_newcomer"].to_numpy()
+    exp_arr = daily_player["prior_d1_seasons"].to_numpy()
 
     n_rows = len(seasons)
     out_records: list[dict[str, object]] = []
@@ -131,6 +258,10 @@ def compute_walkforward_roster_features(
         athlete_cum: dict[int, float] = {}
         total_cum = 0.0
         bench_cum = 0.0
+        ret_cum = 0.0
+        xfr_cum = 0.0
+        new_cum = 0.0
+        exp_pts_cum = 0.0
         any_starter = False
 
         while idx < n_rows and seasons[idx] == cur_season and teams[idx] == cur_team:
@@ -149,11 +280,19 @@ def compute_walkforward_roster_features(
                     bench_share = float(bench_cum / total_cum)
                 else:
                     bench_share = float(shares[5:].sum()) if len(shares) > 5 else 0.0
+                ret_share = float(ret_cum / total_cum)
+                xfr_share = float(xfr_cum / total_cum)
+                new_share = float(new_cum / total_cum)
+                avg_exp = float(exp_pts_cum / total_cum)
             else:
                 top1 = math.nan
                 top2 = math.nan
                 hhi = math.nan
                 bench_share = math.nan
+                ret_share = math.nan
+                xfr_share = math.nan
+                new_share = math.nan
+                avg_exp = math.nan
 
             out_records.append(
                 {
@@ -164,6 +303,10 @@ def compute_walkforward_roster_features(
                     "top2_scoring_share": None if math.isnan(top2) else top2,
                     "scoring_hhi": None if math.isnan(hhi) else hhi,
                     "bench_points_share": None if math.isnan(bench_share) else bench_share,
+                    "returning_pts_share": None if math.isnan(ret_share) else ret_share,
+                    "transfer_pts_share": None if math.isnan(xfr_share) else xfr_share,
+                    "newcomer_pts_share": None if math.isnan(new_share) else new_share,
+                    "avg_d1_experience": None if math.isnan(avg_exp) else avg_exp,
                 }
             )
 
@@ -183,6 +326,13 @@ def compute_walkforward_roster_features(
                     any_starter = True
                 else:
                     bench_cum += p
+                if bool(ret_arr[idx]):
+                    ret_cum += p
+                elif bool(xfr_arr[idx]):
+                    xfr_cum += p
+                elif bool(new_arr[idx]):
+                    new_cum += p
+                exp_pts_cum += p * float(exp_arr[idx])
                 idx += 1
 
     roster_df = pl.DataFrame(

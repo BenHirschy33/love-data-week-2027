@@ -10,7 +10,7 @@ from typing import Any
 
 from src.benchmark import run_benchmark_pipeline
 
-MAX_TOTAL_BYTES = 2 * 1024 * 1024  # 2.0 MB budget
+MAX_TOTAL_BYTES = 5 * 1024 * 1024  # 5.0 MB budget
 
 EXPECTED_CONTRACTS: dict[str, tuple[str, ...]] = {
     "benchmark_summary.json": (
@@ -29,6 +29,14 @@ EXPECTED_CONTRACTS: dict[str, tuple[str, ...]] = {
         "conference_name",
         "seasons",
     ),
+    "ranking_lab.json": (
+        "eval_seasons",
+        "calibration",
+        "ingredients",
+        "presets",
+        "solo_benchmarks",
+        "eval_games",
+    ),
 }
 
 
@@ -39,7 +47,7 @@ def _reject_nonfinite(constant: str) -> Any:
 def write_strict_json(payload: dict[str, Any], path: Path) -> int:
     """Serialize `payload` deterministically with `allow_nan=False` and return byte count."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, allow_nan=False, indent=2, sort_keys=True) + "\n"
+    text = json.dumps(payload, allow_nan=False, separators=(",", ":"), sort_keys=True) + "\n"
     path.write_text(text, encoding="utf-8")
     return path.stat().st_size
 
@@ -84,6 +92,8 @@ def verify_exports(output_dir: str | Path = "data/processed") -> dict[str, int]:
             raise ValueError("mispricing_matchups.json has 0 matchups")
         elif filename == "purdue_spotlight.json" and len(data.get("seasons", [])) == 0:
             raise ValueError("purdue_spotlight.json has 0 seasons")
+        elif filename == "ranking_lab.json" and len(data.get("eval_games", [])) == 0:
+            raise ValueError("ranking_lab.json has 0 eval_games")
 
     if total_bytes >= MAX_TOTAL_BYTES:
         raise ValueError(
