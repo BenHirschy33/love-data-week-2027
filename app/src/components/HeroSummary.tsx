@@ -1,44 +1,39 @@
-import { benchmarkSummary } from "../data/contracts";
+import { benchmarkSummary, rankingLabData } from "../data/contracts";
 import { formatPct } from "../utils/analytics";
 
 interface HeroSummaryProps {
-  spotlightOpen: boolean;
-  onToggleSpotlight: () => void;
+  onJumpToPurdue: () => void;
 }
 
-export function HeroSummary({
-  spotlightOpen,
-  onToggleSpotlight,
-}: HeroSummaryProps) {
+export function HeroSummary({ onJumpToPurdue }: HeroSummaryProps) {
   const allGames = benchmarkSummary.cohorts.all_games_24_26;
-  const combined = benchmarkSummary.cohorts.combined_ranked_and_tourney_24_26;
-  const apSeed = combined.models.ap_seed;
-  const hybrid = combined.models.hybrid_roster;
+  const rankedPreset = rankingLabData.presets.ranked_and_tourney.metrics;
+  const apSeedPreset = rankingLabData.presets.ap_seed_only.metrics;
   const hyp =
     benchmarkSummary.hypothesis_tests.ingame_vs_pregame_top1_share_ncaa_18_26;
 
   const kpis = [
     {
-      label: "Out-of-Sample Games Evaluated",
-      value: `${allGames.n_games.toLocaleString()} / ${combined.n_games.toLocaleString()}`,
+      label: "Pre-Game Evaluation Games",
+      value: `${allGames.n_games.toLocaleString()} / ${rankedPreset.n_games.toLocaleString()}`,
       detail:
         "All D1 games vs. AP-ranked & NCAA Tournament matchups (2024–2026)",
       accent: "border-t-[#0072B2]",
     },
     {
-      label: "Hybrid Efficiency + Roster Accuracy",
-      value: `${formatPct(hybrid.accuracy)} vs. ${formatPct(apSeed.accuracy)}`,
-      detail: `Ranked & Tourney cohort (n = ${combined.n_games.toLocaleString()}): +2.1 pp over AP/Seed baseline`,
+      label: "ML Optimal vs. AP/Seed Accuracy",
+      value: `${formatPct(rankedPreset.accuracy ?? 0)} vs. ${formatPct(apSeedPreset.accuracy ?? 0)}`,
+      detail: `Ranked & Tourney cohort (n = ${rankedPreset.n_games.toLocaleString()}): strictly pre-game 10-ingredient recipe`,
       accent: "border-t-[#009E73]",
     },
     {
-      label: "Model Win Rate on Disagreements",
-      value: formatPct(hybrid.disagreement_vs_ap_seed?.model_win_rate ?? 0),
-      detail: `When Hybrid & AP/Seed pick different winners (n = ${hybrid.disagreement_vs_ap_seed?.n_disagreements ?? 0} games)`,
+      label: "Disagreement Win Rate",
+      value: formatPct(rankedPreset.disagreement_win_rate ?? 0),
+      detail: `When ML Optimal & AP/Seed pick different winners (${formatPct(rankedPreset.disagreement_rate ?? 0)} of ranked matchups)`,
       accent: "border-t-[#D55E00]",
     },
     {
-      label: "Star-Reliance Survivorship Bias",
+      label: "Star-Reliance Illusion",
       value: `r = ${hyp.ingame_top1_diff_corr_with_win.toFixed(2)} -> ${hyp.pregame_top1_diff_corr_with_win.toFixed(2)}`,
       detail: `In-game box-score correlation collapses pre-game (n = ${hyp.n_games} NCAA games, 2018–2026)`,
       accent: "border-t-[#E69F00]",
@@ -57,11 +52,11 @@ export function HeroSummary({
               aria-label="Section navigation"
               className="flex flex-wrap gap-4 text-xs font-medium text-slate-600"
             >
+              <a href="#ranking-lab" className="hover:text-[#0072B2]">
+                Ranking Lab
+              </a>
               <a href="#mispricing-explorer" className="hover:text-[#0072B2]">
                 Mispricing Explorer
-              </a>
-              <a href="#benchmark-arena" className="hover:text-[#0072B2]">
-                Benchmark Arena
               </a>
               <a href="#matchup-simulator" className="hover:text-[#0072B2]">
                 Matchup Simulator
@@ -72,38 +67,27 @@ export function HeroSummary({
             </nav>
             <button
               type="button"
-              data-testid="purdue-spotlight-toggle"
-              aria-pressed={spotlightOpen}
-              onClick={onToggleSpotlight}
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                spotlightOpen
-                  ? "border-[#9D824A] bg-[#18181B] text-[#CFB991] shadow-xs"
-                  : "border-[#9D824A]/60 bg-[#FAF6EC] text-slate-900 hover:border-[#9D824A] hover:bg-[#F3EBDA]"
-              }`}
+              data-testid="purdue-jump-button"
+              onClick={onJumpToPurdue}
+              className="inline-flex items-center gap-2 rounded-full border border-[#9D824A]/60 bg-[#FAF6EC] px-3 py-1.5 text-xs font-semibold text-slate-900 transition-colors hover:border-[#9D824A] hover:bg-[#F3EBDA]"
             >
               <span
                 aria-hidden="true"
-                className={`h-2 w-2 rounded-full ${
-                  spotlightOpen ? "bg-[#CFB991]" : "bg-[#9D824A]"
-                }`}
+                className="h-2 w-2 rounded-full bg-[#9D824A]"
               />
-              Purdue &amp; Big Ten Spotlight
+              Purdue &amp; Big Ten
             </button>
           </div>
         </div>
 
         <div className="mt-5 max-w-4xl">
           <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-            Human Poll Bias vs. SOS-Adjusted Efficiency
+            Strictly Pre-Game Predictions — No Peeking Ahead
           </h1>
           <p className="mt-3 text-base leading-relaxed text-slate-600 sm:text-lg">
-            Strictly out-of-sample walk-forward evaluation across{" "}
-            <span className="font-semibold text-slate-900 tabular-nums">
-              {allGames.n_games.toLocaleString()}
-            </span>{" "}
-            Division I games shows that pre-game strength-of-schedule efficiency
-            and roster depth outperform AP poll and NCAA seed priors—especially
-            when human rankings disagree with the underlying possession math.
+            Every game is predicted using only games played before tip-off.
+            Build your own 100% ranking recipe, explore where human polls
+            misprice D1 teams, and test historical matchups from 2017–2026.
           </p>
         </div>
 
