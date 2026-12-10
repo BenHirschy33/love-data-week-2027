@@ -17,7 +17,6 @@ Purdue University **Boiler Up, Hammer Data Challenge** (Love Data Week 2027) pro
 ├── docs/           # Competition docs, methodology, and showcase materials
 │   ├── COMPETITION_GUIDE.md  # Live-linked guide across Purdue & BTAA stages
 │   └── PROJECT_OPTIONS.md    # Verified dataset findings and ranked project options
-├── notebooks/      # Exploratory analysis & prototyping notebooks (local or Colab)
 ├── src/            # Reusable data loading, feature engineering, and modeling modules
 │   └── explore.py  # DuckDB / PyArrow schema, row count, and season profiler
 ├── tests/          # Unit tests (pytest / unittest)
