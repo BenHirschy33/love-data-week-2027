@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import urllib.error
 import urllib.request
@@ -94,7 +95,13 @@ def _http_get_json(url: str, timeout: float = 20.0) -> dict[str, Any]:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        OSError,
+        json.JSONDecodeError,
+        UnicodeDecodeError,
+    ) as exc:
         raise RuntimeError(f"Failed to fetch JSON from {url}: {exc}") from exc
 
 
@@ -235,11 +242,14 @@ def fetch_sdv_mirror(data_dir: Path, timeout: float = 60.0) -> list[Path]:
         asset = sorted(parquet_assets, key=lambda a: len(str(a.get("name", ""))))[0]
         dl_url = str(asset["browser_download_url"])
         out_path = data_dir / target_name
+        tmp_path = data_dir / f".{target_name}.tmp"
         req = urllib.request.Request(dl_url, headers={"User-Agent": "love-data-week-2027/0.2"})
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                out_path.write_bytes(resp.read())
+            with urllib.request.urlopen(req, timeout=timeout) as resp, tmp_path.open("wb") as fh:
+                shutil.copyfileobj(resp, fh)
+            tmp_path.replace(out_path)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            tmp_path.unlink(missing_ok=True)
             raise RuntimeError(f"Failed to download {dl_url}: {exc}") from exc
         downloaded.append(out_path)
     return downloaded

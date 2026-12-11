@@ -417,10 +417,12 @@ def compute_walkforward_wab(
                     }
                 )
 
-            # Append cur_date games AFTER recording.
+            # Append cur_date D1 games AFTER recording.
             for g in day_games:
                 h_id = int(g["home_id"])
                 a_id = int(g["away_id"])
+                if d1_team_ids is not None and (h_id not in d1_team_ids or a_id not in d1_team_ids):
+                    continue
                 h_score = g.get("home_score")
                 a_score = g.get("away_score")
                 if h_score is None or a_score is None or h_score == a_score:

@@ -13,6 +13,7 @@ from src.official_rankings import (
     compute_official_rankings,
     compute_walkforward_elo,
     compute_walkforward_rpi,
+    compute_walkforward_wab,
 )
 
 
@@ -149,6 +150,50 @@ def test_rpi_location_adjusted_wp_and_owp() -> None:
     t2_d2 = rpi.filter((pl.col("team_id") == 2) & (pl.col("game_date") == date(2024, 1, 15)))
     assert t1_d2["ncaa_rpi"][0] == pytest.approx(0.625)
     assert t2_d2["ncaa_rpi"][0] == pytest.approx(0.375)
+
+
+def test_wab_positive_for_wins_above_bubble_and_skips_non_d1() -> None:
+    games = pl.DataFrame(
+        {
+            "game_id": [1, 2, 3],
+            "season": [2024, 2024, 2024],
+            "season_type": [2, 2, 2],
+            "tournament_id": [None, None, None],
+            "game_date": [date(2024, 1, 10), date(2024, 1, 12), date(2024, 1, 15)],
+            "neutral_site": [False, False, True],
+            "home_id": [1, 1, 1],
+            "away_id": [2, 999, 2],
+            "home_score": [80, 100, 75],
+            "away_score": [60, 40, 70],
+            "home_current_rank": [99.0, 99.0, 99.0],
+            "away_current_rank": [99.0, 99.0, 99.0],
+        }
+    )
+    eff_df = pl.DataFrame(
+        {
+            "season": [2024, 2024, 2024, 2024],
+            "game_date": [
+                date(2024, 1, 12),
+                date(2024, 1, 12),
+                date(2024, 1, 15),
+                date(2024, 1, 15),
+            ],
+            "team_id": [1, 2, 1, 2],
+            "adj_em": [15.0, 5.0, 16.0, 4.0],
+            "hca": [3.0, 3.0, 3.0, 3.0],
+        }
+    )
+    wab = compute_walkforward_wab(games, eff_df=eff_df, d1_team_ids={1, 2})
+    # Day 1: no prior games -> 0.0
+    t1_d1 = wab.filter((pl.col("team_id") == 1) & (pl.col("game_date") == date(2024, 1, 10)))
+    assert t1_d1["net_wab"][0] == pytest.approx(0.0)
+    # Day 3: only D1 game 1 (team 1 beat team 2 at home) counts; non-D1 game 2 (vs 999) is skipped.
+    # bubble_em = min(16.0, 4.0) = 4.0; opp_em = 4.0; loc_sign = +1 -> diff = +3.0 > 0
+    # So p_bubble > 0.5, and 1.0 - p_bubble is strictly in (0.0, 0.5).
+    t1_d3 = wab.filter((pl.col("team_id") == 1) & (pl.col("game_date") == date(2024, 1, 15)))
+    t2_d3 = wab.filter((pl.col("team_id") == 2) & (pl.col("game_date") == date(2024, 1, 15)))
+    assert 0.0 < t1_d3["net_wab"][0] < 0.5
+    assert t2_d3["net_wab"][0] < 0.0
 
 
 def test_official_rankings_strict_zero_future_leakage() -> None:
