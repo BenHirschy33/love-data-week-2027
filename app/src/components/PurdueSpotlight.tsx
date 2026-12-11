@@ -1,6 +1,7 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { EChartsOption } from "echarts";
-import { purdueSpotlightData } from "../data/contracts";
+import { loadPurdueSpotlight } from "../data/contracts";
+import type { PurdueSpotlightContract } from "../types/data";
 import {
   computePurdueFourFactorsSummary,
   formatPct,
@@ -13,22 +14,46 @@ export interface PurdueSpotlightProps {
 }
 
 export function PurdueSpotlight({ embedded = false }: PurdueSpotlightProps = {}) {
+  const [spotlight, setSpotlight] = useState<PurdueSpotlightContract | null>(
+    null
+  );
+
+  useEffect(() => {
+    let active = true;
+    loadPurdueSpotlight().then((data) => {
+      if (active) setSpotlight(data);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const orderedSeasons = useMemo(
-    () => [...purdueSpotlightData.seasons].sort((a, b) => a.season - b.season),
-    []
+    () =>
+      spotlight
+        ? [...spotlight.seasons].sort((a, b) => a.season - b.season)
+        : [],
+    [spotlight]
   );
 
   const summary = useMemo(
-    () => computePurdueFourFactorsSummary(orderedSeasons),
+    () =>
+      orderedSeasons.length > 0
+        ? computePurdueFourFactorsSummary(orderedSeasons)
+        : null,
     [orderedSeasons]
   );
 
-  const { latest, previous, sosBigTenRank, tourneyGapAdjEm, fourFactorLevers } =
-    summary;
-  const p = latest.purdue;
-  const emRebound = previous
-    ? Number((p.adj_em - previous.purdue.adj_em).toFixed(2))
-    : null;
+  const latest = summary?.latest;
+  const previous = summary?.previous ?? null;
+  const sosBigTenRank = summary?.sosBigTenRank ?? 1;
+  const tourneyGapAdjEm = summary?.tourneyGapAdjEm ?? null;
+  const fourFactorLevers = summary?.fourFactorLevers ?? [];
+  const p = latest?.purdue;
+  const emRebound =
+    latest && previous
+      ? Number((latest.purdue.adj_em - previous.purdue.adj_em).toFixed(2))
+      : null;
 
   const trajectoryOption: EChartsOption = useMemo(() => {
     const years = orderedSeasons.map((s) => String(s.season));
@@ -145,7 +170,7 @@ export function PurdueSpotlight({ embedded = false }: PurdueSpotlightProps = {})
         itemGap: 12,
         textStyle: { fontSize: 11, color: "#334155" },
         data: [
-          `Purdue ${latest.season}`,
+          `Purdue ${latest?.season ?? 2026}`,
           "Purdue NCAA Tourney Avg (2017 & 2023)",
         ],
       },
@@ -176,7 +201,7 @@ export function PurdueSpotlight({ embedded = false }: PurdueSpotlightProps = {})
       },
       series: [
         {
-          name: `Purdue ${latest.season}`,
+          name: `Purdue ${latest?.season ?? 2026}`,
           type: "bar",
           data: latestVals,
           barMaxWidth: 18,
@@ -191,7 +216,15 @@ export function PurdueSpotlight({ embedded = false }: PurdueSpotlightProps = {})
         },
       ],
     };
-  }, [fourFactorLevers, latest.season]);
+  }, [fourFactorLevers, latest?.season]);
+
+  if (!summary || !latest || !p) {
+    return (
+      <section className="rounded-xl border border-[#9D824A]/40 bg-[#F6F3EC] p-4 text-xs text-slate-600">
+        Loading Purdue &amp; Big Ten spotlight...
+      </section>
+    );
+  }
 
   const kpis = [
     {

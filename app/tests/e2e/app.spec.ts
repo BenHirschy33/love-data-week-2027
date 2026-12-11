@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("NCAAW v0.2.0 Ranking Lab, Mispricing Explorer & Matchup Simulator", () => {
-  test("renders all sections, interactive presets, Purdue jump, 4-system simulator, and zero overflow", async ({
+test.describe("NCAAW 4-Tab Ranking & Bracket Lab App", () => {
+  test("navigates all 4 tabs, loads hole-filling recipe, evaluates bracket DP, and has zero overflow/errors", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -18,89 +18,95 @@ test.describe("NCAAW v0.2.0 Ranking Lab, Mispricing Explorer & Matchup Simulator
 
     await page.goto("./");
 
-    // Verify Hero & KPIs
+    // Hero & Sticky Active Recipe Bar
     await expect(
       page.getByRole("heading", {
         name: /Strictly Pre-Game Predictions — No Peeking Ahead/i,
       })
     ).toBeVisible();
+    await expect(page.getByTestId("active-recipe-bar")).toBeVisible();
 
-    // Section 1 (RankingLab): preset button & Solo 100% update Total: 100.0% badge and KPIs
-    await expect(page.getByText(/Total: 100\.0%/i)).toBeVisible();
-    await page.getByRole("button", { name: /March Madness Optimal/i }).click();
-    await expect(page.getByText(/Total: 100\.0%/i)).toBeVisible();
+    // Tab 1: Takeaways & Blind Spots
+    await expect(
+      page.getByRole("heading", {
+        name: /Takeaways & Official Ranking Blind Spots/i,
+      })
+    ).toBeVisible();
+
+    // Conference bias chart renders
+    const tab1Canvas = page.locator("canvas").first();
+    await expect(tab1Canvas).toBeVisible();
+    const tab1Box = await tab1Canvas.boundingBox();
+    expect(tab1Box).not.toBeNull();
+    expect(tab1Box!.width).toBeGreaterThan(100);
+
+    // Click "Load Hole-Filling Recipe in Lab ->" -> switches to Tab 2
     await page
-      .getByRole("button", { name: /Solo 100% Offensive Efficiency/i })
+      .getByRole("button", { name: /Load Hole-Filling Recipe in Lab/i })
+      .first()
       .click();
-    await expect(page.getByText(/Total: 100\.0%/i)).toBeVisible();
 
-    // Reset back to Ranked & Tourney Optimal so downstream sections see default recipe
+    await expect(
+      page.getByRole("heading", {
+        name: /Interactive Ranking & Bracket Lab/i,
+      })
+    ).toBeVisible();
+    await expect(page.getByTestId("active-recipe-bar")).toContainText(
+      /Hole-Filler/i
+    );
+
+    // Tab 2: 3-column grouped sliders
+    await expect(
+      page.getByRole("heading", { name: /Group A: Official Rankings \(4\)/i })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /Group B: On-Court Stats \(6\)/i })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        name: /Group C: Context & Intangibles \(10\)/i,
+      })
+    ).toBeVisible();
+
+    // Context switcher: Conference Tournaments -> breakdown visible
     await page
-      .getByRole("button", { name: /Ranked & Tourney Optimal/i })
+      .getByRole("button", { name: "Conference Tournaments", exact: true })
       .click();
+    await expect(page.getByTestId("conf-tourney-breakdown")).toBeVisible();
 
-    // Section 2 (MispricingExplorer): clicking Purdue & Big Ten selects Big Ten + Purdue Boilermakers
-    const purdueJumpButton = page.getByTestId("purdue-jump-button");
-    await expect(purdueJumpButton).toBeVisible();
-    await purdueJumpButton.click();
+    // Context switcher: March Madness -> bracket scoreboard & Best Bracket Score preset
+    await page
+      .getByRole("button", { name: "March Madness", exact: true })
+      .click();
+    await expect(page.getByTestId("bracket-scoreboard")).toBeVisible();
+    await page
+      .getByRole("button", { name: /Best Bracket Score/i })
+      .click();
+    await expect(page.getByTestId("bracket-scoreboard")).toContainText(
+      /\/ 1,920/
+    );
 
+    // Tab 3: Explorer (lazy-loads team_seasons)
+    await page.getByRole("tab", { name: /^3\./ }).click();
+    await expect(
+      page.getByTestId("mispricing-explorer-section")
+    ).toBeVisible();
+    await page.getByTestId("purdue-jump-button").click();
     await expect(page.getByLabel(/2\. Conference/i)).toHaveValue("Big Ten");
-    const selectedTeamText = await page
-      .getByLabel(/3\. Eligible Team/i)
-      .locator("option:checked")
-      .innerText();
-    expect(selectedTeamText).toMatch(/Purdue Boilermakers/i);
-
-    await expect(
-      page.getByTestId("conference-mispricing-summary")
-    ).toBeVisible();
-    await expect(
-      page.getByTestId("team-mispricing-profile").getByText(/Purdue Boilermakers/i).first()
-    ).toBeVisible();
     await expect(page.getByTestId("purdue-spotlight-section")).toBeVisible();
 
-    // Verify ECharts canvases render with non-zero bounding boxes
-    const canvases = page.locator("canvas");
-    const canvasCount = await canvases.count();
-    expect(canvasCount).toBeGreaterThanOrEqual(4);
-    for (let i = 0; i < canvasCount; i++) {
-      const box = await canvases.nth(i).boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.width).toBeGreaterThan(100);
-      expect(box!.height).toBeGreaterThan(100);
-    }
-
-    // Section 3 (MatchupSimulator): 4-system comparison cards & 10-ingredient attribution table
+    // Tab 4: Matchup Simulator
+    await page.getByRole("tab", { name: /^4\./ }).click();
     await expect(page.getByTestId("four-system-strip")).toBeVisible();
     await expect(
-      page.getByTestId("four-system-strip").locator("[data-testid^='system-card-']")
-    ).toHaveCount(4);
-    await expect(page.getByTestId("attribution-table")).toBeVisible();
-    await expect(
       page.getByTestId("attribution-table").locator("tbody tr")
-    ).toHaveCount(10);
+    ).toHaveCount(20);
 
-    const probABefore = await page.getByTestId("sim-prob-a").innerText();
-    const teamBSelect = page.getByLabel("Team B Selection");
-    const options = await teamBSelect.locator("option").all();
-    if (options.length > 2) {
-      const lastVal = await options[options.length - 1].getAttribute("value");
-      if (lastVal) {
-        await teamBSelect.selectOption(lastVal);
-      }
-    }
-    const probAAfter = await page.getByTestId("sim-prob-a").innerText();
-    expect(probABefore).not.toEqual("");
-    expect(probAAfter).not.toEqual("");
-
-    // Collapsible methodology toggle + 10-bin calibration summary
+    // Collapsible methodology toggle
     await page
       .getByRole("button", { name: /Show Equations & Disclosures/i })
       .click();
     await expect(page.getByText(/AdjEM = AdjO - AdjD/i)).toBeVisible();
-    await expect(
-      page.getByText(/Out-of-Sample 10-Bin Calibration Summary/i)
-    ).toBeVisible();
 
     // Zero horizontal overflow check
     const overflow = await page.evaluate(

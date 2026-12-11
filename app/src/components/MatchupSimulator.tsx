@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  mispricingMatchupsData,
+  loadNotableGames,
+  loadTeamSeasons,
   rankingLabData,
-  teamSeasonsData,
 } from "../data/contracts";
-import type { WeightMap } from "../types/data";
+import type { NotableGame, TeamSeasonRecord, WeightMap } from "../types/data";
 import { formatPct, formatSigned, type CourtSetting } from "../utils/analytics";
 import {
   buildIngredientAttribution,
@@ -19,7 +19,10 @@ export interface MatchupSimulatorProps {
 
 export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
   const mlOptimalWeights = useMemo(
-    () => presetWeightsToPercent(rankingLabData.presets.ranked_and_tourney.weights),
+    () =>
+      presetWeightsToPercent(
+        rankingLabData.presets.regular_season.overall_all_in.weights
+      ),
     []
   );
 
@@ -28,12 +31,29 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
     [activeWeights, mlOptimalWeights]
   );
 
+  const [rawTeams, setRawTeams] = useState<TeamSeasonRecord[]>([]);
+  const [notableGames, setNotableGames] = useState<NotableGame[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([loadTeamSeasons(), loadNotableGames()]).then(
+      ([tsData, ngData]) => {
+        if (!active) return;
+        setRawTeams(tsData.teams);
+        setNotableGames(ngData.games);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const teamPool = useMemo(
     () =>
-      [...teamSeasonsData.teams].sort(
+      [...rawTeams].sort(
         (a, b) => b.season - a.season || a.team_name.localeCompare(b.team_name)
       ),
-    []
+    [rawTeams]
   );
 
   const seasons = useMemo(
@@ -74,7 +94,7 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
   );
 
   const upsetPresets = useMemo(() => {
-    const allDisagreements = mispricingMatchupsData.matchups.filter(
+    const allDisagreements = notableGames.filter(
       (m) => m.upset && m.disagreement
     );
     const purdueMatchup = allDisagreements.find(
@@ -85,7 +105,7 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
       .filter((m) => m.game_id !== purdueMatchup?.game_id)
       .slice(0, purdueMatchup ? 3 : 4);
     return purdueMatchup ? [purdueMatchup, ...others] : others;
-  }, []);
+  }, [notableGames]);
 
   const fourSystems = useMemo(() => {
     if (!teamA || !teamB) return [];
