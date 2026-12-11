@@ -2,12 +2,10 @@
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "packages": {
     ".": {
-      "release-type": "python",
-      "release-as": "1.0.0"
+      "release-type": "python"
     },
     "app": {
-      "release-type": "node",
-      "release-as": "1.0.0"
+      "release-type": "node"
     }
   }
 }
