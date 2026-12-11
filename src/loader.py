@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import duckdb
@@ -9,12 +10,31 @@ import polars as pl
 
 from src.config import DEFAULT_CONFIG, LeagueConfig, resolve_data_dir
 
+SUPPLEMENTAL_SEEDS_SCHEMA: dict[str, pl.DataType] = {
+    "season": pl.Int64,
+    "team_id": pl.Int64,
+    "seed": pl.Int64,
+    "region": pl.Utf8,
+    "team_name": pl.Utf8,
+}
+
 
 def _parquet_path(data_dir: Path, filename: str) -> Path:
     path = data_dir / filename
     if not path.exists():
         raise FileNotFoundError(f"Required parquet file not found: {path}")
     return path
+
+
+def _parquet_columns(path: Path) -> set[str]:
+    """Return column names present in a Parquet file via DuckDB."""
+    con = duckdb.connect(database=":memory:")
+    try:
+        escaped = str(path).replace("'", "''")
+        rows = con.sql(f"DESCRIBE SELECT * FROM read_parquet('{escaped}')").fetchall()
+        return {str(r[0]) for r in rows}
+    finally:
+        con.close()
 
 
 def _read_parquet_duckdb(
@@ -93,6 +113,7 @@ def load_games(
         "neutral_site",
         "conference_competition",
         "tournament_id",
+        "notes_headline",
         "status_type_completed",
         "home_id",
         "home_location",
@@ -111,10 +132,14 @@ def load_games(
         "away_winner",
         "away_current_rank",
     ]
+    available = _parquet_columns(path)
+    select_cols = [c for c in cols if c in available]
     where_parts = [f"season >= {int(season_floor)}"]
     if completed_only:
         where_parts.append("status_type_completed = TRUE")
-    df = _read_parquet_duckdb(path, columns=cols, where_clause=" AND ".join(where_parts))
+    df = _read_parquet_duckdb(path, columns=select_cols, where_clause=" AND ".join(where_parts))
+    if "notes_headline" not in df.columns:
+        df = df.with_columns(pl.lit(None, dtype=pl.Utf8).alias("notes_headline"))
     df = _parse_game_date(df, "game_date")
     return (
         df.with_columns(
@@ -124,6 +149,64 @@ def load_games(
         )
         .unique(subset=["game_id"], keep="first")
         .sort(["season", "game_date", "game_id"])
+    )
+
+
+def load_supplemental_seeds(data_dir: str | Path | None = None) -> pl.DataFrame:
+    """Load `data/raw/external/ncaaw_seeds_2017_2023.json` if present, else empty DataFrame."""
+    try:
+        root = resolve_data_dir(data_dir)
+    except FileNotFoundError:
+        return pl.DataFrame(schema=SUPPLEMENTAL_SEEDS_SCHEMA)
+
+    seed_path = root / "external" / "ncaaw_seeds_2017_2023.json"
+    if not seed_path.exists():
+        return pl.DataFrame(schema=SUPPLEMENTAL_SEEDS_SCHEMA)
+
+    raw = json.loads(seed_path.read_text(encoding="utf-8"))
+    if not raw:
+        return pl.DataFrame(schema=SUPPLEMENTAL_SEEDS_SCHEMA)
+    return pl.DataFrame(raw, schema=SUPPLEMENTAL_SEEDS_SCHEMA)
+
+
+def apply_supplemental_seeds(
+    games_df: pl.DataFrame,
+    seeds_df: pl.DataFrame,
+    config: LeagueConfig = DEFAULT_CONFIG,
+) -> pl.DataFrame:
+    """Populate `home_current_rank` / `away_current_rank` on 2017-2023 NCAA Tournament games."""
+    if games_df.is_empty() or seeds_df.is_empty():
+        return games_df
+
+    seed_lookup = seeds_df.select(
+        pl.col("season").cast(pl.Int64),
+        pl.col("team_id").cast(pl.Int64),
+        pl.col("seed").cast(pl.Float64),
+    ).unique(subset=["season", "team_id"], keep="first")
+
+    is_ncaa_tourney_2017_2023 = (
+        pl.col("season").is_between(2017, 2023)
+        & (pl.col("season_type") == config.postseason_type)
+        & (pl.col("tournament_id") == config.ncaa_tournament_id)
+    )
+
+    home_seeds = seed_lookup.rename({"team_id": "home_id", "seed": "_home_seed"})
+    away_seeds = seed_lookup.rename({"team_id": "away_id", "seed": "_away_seed"})
+
+    return (
+        games_df.join(home_seeds, on=["season", "home_id"], how="left")
+        .join(away_seeds, on=["season", "away_id"], how="left")
+        .with_columns(
+            pl.when(is_ncaa_tourney_2017_2023 & pl.col("_home_seed").is_not_null())
+            .then(pl.col("_home_seed"))
+            .otherwise(pl.col("home_current_rank"))
+            .alias("home_current_rank"),
+            pl.when(is_ncaa_tourney_2017_2023 & pl.col("_away_seed").is_not_null())
+            .then(pl.col("_away_seed"))
+            .otherwise(pl.col("away_current_rank"))
+            .alias("away_current_rank"),
+        )
+        .drop(["_home_seed", "_away_seed"])
     )
 
 
