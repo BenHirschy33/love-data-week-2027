@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { rankingLabData, teamSeasonsData } from "../../src/data/contracts";
+import { loadTeamSeasons, rankingLabData } from "../../src/data/contracts";
 import type { IngredientId, WeightMap } from "../../src/types/data";
 import {
   INGREDIENT_ORDER,
+  computeGroupTotals,
+  evaluateContextWeights,
   evaluateCustomWeights,
   presetWeightsToPercent,
   rankTeamsWithWeights,
@@ -11,18 +13,11 @@ import {
 } from "../../src/utils/rankingEngine";
 
 function equalWeights(): WeightMap {
-  return {
-    ap_seed_prior: 10,
-    win_pct: 10,
-    off_eff: 10,
-    def_eff: 10,
-    sos: 10,
-    consistency: 10,
-    bench_depth: 10,
-    star_power: 10,
-    homegrown_returning: 10,
-    transfer_experience: 10,
-  };
+  const out = {} as WeightMap;
+  for (const id of INGREDIENT_ORDER) {
+    out[id] = 5;
+  }
+  return out;
 }
 
 function sumWeights(w: WeightMap): number {
@@ -37,19 +32,32 @@ function toPctWeights(fractionWeights: WeightMap): WeightMap {
   return out;
 }
 
+describe("INGREDIENT_ORDER & computeGroupTotals", () => {
+  it("contains all 20 Group A/B/C ingredients matching ranking_lab.json", () => {
+    expect(INGREDIENT_ORDER).toHaveLength(20);
+    expect(rankingLabData.ingredients.map((i) => i.key)).toEqual(
+      INGREDIENT_ORDER
+    );
+    const totals = computeGroupTotals(equalWeights());
+    expect(totals.official).toBe(20);
+    expect(totals.stats).toBe(30);
+    expect(totals.intangibles).toBe(50);
+  });
+});
+
 describe("rebalanceWeightsTo100", () => {
   it("proportionally scales unlocked sliders and preserves exact 100.0 sum", () => {
     const start = equalWeights();
     const updated = rebalanceWeightsTo100(
       start,
       "off_eff",
-      55,
+      62,
       new Set<IngredientId>()
     );
 
-    expect(updated.off_eff).toBe(55);
-    expect(updated.def_eff).toBe(5);
-    expect(updated.sos).toBe(5);
+    expect(updated.off_eff).toBe(62);
+    expect(updated.def_eff).toBe(2);
+    expect(updated.sos).toBe(2);
     expect(sumWeights(updated)).toBeCloseTo(100, 6);
   });
 
@@ -57,19 +65,19 @@ describe("rebalanceWeightsTo100", () => {
     const start = equalWeights();
     const locked = new Set<IngredientId>(["ap_seed_prior", "win_pct"]);
 
-    // Locked sum is 20, so max allowed for off_eff is 80
+    // Locked sum is 10, so max allowed for off_eff is 90
     const clamped = rebalanceWeightsTo100(start, "off_eff", 95, locked);
-    expect(clamped.ap_seed_prior).toBe(10);
-    expect(clamped.win_pct).toBe(10);
-    expect(clamped.off_eff).toBe(80);
+    expect(clamped.ap_seed_prior).toBe(5);
+    expect(clamped.win_pct).toBe(5);
+    expect(clamped.off_eff).toBe(90);
     expect(clamped.def_eff).toBe(0);
     expect(sumWeights(clamped)).toBeCloseTo(100, 6);
 
     // Negative value clamps to 0
     const zeroed = rebalanceWeightsTo100(start, "off_eff", -15, locked);
     expect(zeroed.off_eff).toBe(0);
-    expect(zeroed.ap_seed_prior).toBe(10);
-    expect(zeroed.win_pct).toBe(10);
+    expect(zeroed.ap_seed_prior).toBe(5);
+    expect(zeroed.win_pct).toBe(5);
     expect(sumWeights(zeroed)).toBeCloseTo(100, 6);
   });
 
@@ -78,15 +86,15 @@ describe("rebalanceWeightsTo100", () => {
     const updated = rebalanceWeightsTo100(
       start,
       "off_eff",
-      55,
+      62,
       new Set<IngredientId>()
     );
 
-    expect(updated.off_eff).toBe(55);
+    expect(updated.off_eff).toBe(62);
     expect(sumWeights(updated)).toBeCloseTo(100, 6);
     for (const id of INGREDIENT_ORDER) {
       if (id !== "off_eff") {
-        expect(updated[id]).toBe(5);
+        expect(updated[id]).toBe(2);
       }
     }
   });
@@ -127,47 +135,51 @@ describe("soloWeightMap", () => {
 });
 
 describe("presetWeightsToPercent", () => {
-  it("converts 0..1 preset fractions into 0..100 percentages summing to exact 100.0", () => {
-    for (const preset of Object.values(rankingLabData.presets)) {
-      const pct = presetWeightsToPercent(preset.weights);
-      expect(sumWeights(pct)).toBeCloseTo(100, 6);
-      for (const id of INGREDIENT_ORDER) {
-        expect(pct[id]).toBeGreaterThanOrEqual(0);
-        expect(pct[id]).toBeLessThanOrEqual(100);
+  it("converts 0..1 preset fractions into 0..100 percentages summing to exact 100.0 across all 3 contexts", () => {
+    for (const ctxPresets of Object.values(rankingLabData.presets)) {
+      for (const preset of Object.values(ctxPresets)) {
+        const pct = presetWeightsToPercent(preset.weights);
+        expect(sumWeights(pct)).toBeCloseTo(100, 6);
+        for (const id of INGREDIENT_ORDER) {
+          expect(pct[id]).toBeGreaterThanOrEqual(0);
+          expect(pct[id]).toBeLessThanOrEqual(100);
+        }
       }
     }
   });
 });
 
-describe("evaluateCustomWeights", () => {
-  it("evaluates ap_seed_only and ranked_and_tourney presets against real eval_games", () => {
+describe("evaluateCustomWeights & evaluateContextWeights", () => {
+  it("evaluates official_only and overall_all_in presets across all 3 contexts", () => {
     const { logit_scale, hca_coef } = rankingLabData.calibration;
 
-    const apOnly = evaluateCustomWeights(
-      rankingLabData.eval_games,
-      toPctWeights(rankingLabData.presets.ap_seed_only.weights),
-      logit_scale,
-      hca_coef
-    );
-    expect(apOnly.nGames).toBe(rankingLabData.eval_games.length);
-    expect(apOnly.accuracy).not.toBeNull();
-    expect(apOnly.accuracy!).toBeGreaterThan(0.6);
-    expect(apOnly.accuracy!).toBeLessThanOrEqual(1);
-    expect(apOnly.confidenceError).not.toBeNull();
-    expect(apOnly.confidenceError!).toBeGreaterThan(0);
-    expect(apOnly.confidenceError!).toBeLessThan(0.3);
+    for (const ctx of [
+      "regular_season",
+      "conference_tournaments",
+      "march_madness",
+    ] as const) {
+      const official = evaluateContextWeights(
+        rankingLabData.eval_games,
+        toPctWeights(rankingLabData.presets[ctx].official_only.weights),
+        ctx,
+        logit_scale,
+        hca_coef
+      );
+      expect(official.nGames).toBeGreaterThan(400);
+      expect(official.accuracy).not.toBeNull();
+      expect(official.accuracy!).toBeGreaterThan(0.65);
 
-    const rankedOptimal = evaluateCustomWeights(
-      rankingLabData.eval_games,
-      toPctWeights(rankingLabData.presets.ranked_and_tourney.weights),
-      logit_scale,
-      hca_coef
-    );
-    expect(rankedOptimal.nGames).toBe(rankingLabData.eval_games.length);
-    expect(rankedOptimal.accuracy).not.toBeNull();
-    expect(rankedOptimal.accuracy!).toBeGreaterThan(0.7);
-    expect(rankedOptimal.confidenceError).not.toBeNull();
-    expect(rankedOptimal.confidenceError!).toBeLessThan(apOnly.confidenceError!);
+      const allIn = evaluateContextWeights(
+        rankingLabData.eval_games,
+        toPctWeights(rankingLabData.presets[ctx].overall_all_in.weights),
+        ctx,
+        logit_scale,
+        hca_coef
+      );
+      expect(allIn.nGames).toBe(official.nGames);
+      expect(allIn.confidenceError).not.toBeNull();
+      expect(allIn.confidenceError!).toBeLessThan(official.confidenceError!);
+    }
   });
 
   it("supports filtering and returns null metrics when no games match", () => {
@@ -176,7 +188,7 @@ describe("evaluateCustomWeights", () => {
       equalWeights(),
       1.35,
       0.55,
-      (g) => g.season === 1900
+      (g) => g.s === 1900
     );
     expect(empty.nGames).toBe(0);
     expect(empty.accuracy).toBeNull();
@@ -189,10 +201,12 @@ describe("evaluateCustomWeights", () => {
 
 describe("rankTeamsWithWeights", () => {
   const optimalPct = toPctWeights(
-    rankingLabData.presets.ranked_and_tourney.weights
+    rankingLabData.presets.regular_season.overall_all_in.weights
   );
 
-  it("ranks teams in ap_top25 and ncaa_tournament modes with ordinal per-season ranks", () => {
+  it("ranks teams in ap_top25 and ncaa_tournament modes with ordinal per-season ranks", async () => {
+    const teamSeasonsData = await loadTeamSeasons();
+
     const apRanked = rankTeamsWithWeights(
       teamSeasonsData.teams,
       optimalPct,
@@ -200,8 +214,10 @@ describe("rankTeamsWithWeights", () => {
     );
     expect(apRanked.length).toBeGreaterThan(0);
     for (const entry of apRanked) {
-      expect(entry.team.ap_rank).not.toBeNull();
-      expect(entry.baselineRank).toBe(entry.team.ap_rank);
+      expect(entry.team.ap_seed_rank ?? entry.team.ap_rank).not.toBeNull();
+      expect(entry.baselineRank).toBe(
+        entry.team.ap_seed_rank ?? entry.team.ap_rank
+      );
       expect(entry.mispricingGap).toBe(entry.baselineRank - entry.customRank);
     }
 
@@ -217,7 +233,8 @@ describe("rankTeamsWithWeights", () => {
     }
   });
 
-  it("includes Purdue 2026 in all_d1 mode with valid ranks and valuation", () => {
+  it("includes Purdue 2026 in all_d1 mode with valid ranks and valuation", async () => {
+    const teamSeasonsData = await loadTeamSeasons();
     const allD1 = rankTeamsWithWeights(
       teamSeasonsData.teams,
       optimalPct,
@@ -239,7 +256,8 @@ describe("rankTeamsWithWeights", () => {
     );
   });
 
-  it("assigns unique baselineRank values per season in all_d1 mode", () => {
+  it("assigns unique baselineRank values per season in all_d1 mode", async () => {
+    const teamSeasonsData = await loadTeamSeasons();
     const allD1 = rankTeamsWithWeights(
       teamSeasonsData.teams,
       optimalPct,

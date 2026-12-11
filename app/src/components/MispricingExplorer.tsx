@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
 import {
-  mispricingMatchupsData,
+  loadNotableGames,
+  loadTeamSeasons,
   rankingLabData,
-  teamSeasonsData,
 } from "../data/contracts";
-import type { ValuationLabel, WeightMap } from "../types/data";
+import type {
+  NotableGame,
+  TeamSeasonRecord,
+  ValuationLabel,
+  WeightMap,
+} from "../types/data";
 import { formatPct, formatSigned } from "../utils/analytics";
 import {
   INGREDIENT_ORDER,
@@ -23,7 +28,7 @@ export interface MispricingExplorerProps {
 }
 
 const DEFAULT_WEIGHTS: WeightMap = presetWeightsToPercent(
-  rankingLabData.presets.ranked_and_tourney.weights
+  rankingLabData.presets.regular_season.overall_all_in.weights
 );
 
 const VALUATION_COLORS: Record<ValuationLabel, string> = {
@@ -69,13 +74,32 @@ export function MispricingExplorer({
 }: MispricingExplorerProps = {}) {
   const effectiveWeights = activeWeights ?? DEFAULT_WEIGHTS;
 
+  const [teams, setTeams] = useState<TeamSeasonRecord[]>([]);
+  const [notableGames, setNotableGames] = useState<NotableGame[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([loadTeamSeasons(), loadNotableGames()])
+      .then(([tsData, ngData]) => {
+        if (!active) return;
+        setTeams(tsData.teams);
+        setNotableGames(ngData.games);
+      })
+      .catch(() => {
+        // Error handled gracefully by empty state
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const availableSeasons = useMemo(() => {
     const set = new Set<number>();
-    for (const t of teamSeasonsData.teams) {
+    for (const t of teams) {
       set.add(t.season);
     }
     return Array.from(set).sort((a, b) => b - a);
-  }, []);
+  }, [teams]);
 
   const [season, setSeason] = useState<number>(2026);
   const [pool, setPool] = useState<RankingMode>("all_d1");
@@ -110,8 +134,8 @@ export function MispricingExplorer({
 
   // Level 1: Teams in active Season, ranked dynamically by activeWeights + pool
   const teamsInSeason = useMemo(
-    () => teamSeasonsData.teams.filter((t) => t.season === season),
-    [season]
+    () => teams.filter((t) => t.season === season),
+    [teams, season]
   );
 
   const rankedPool: RankedTeamEntry[] = useMemo(
@@ -215,16 +239,16 @@ export function MispricingExplorer({
   const teamMatchups = useMemo(() => {
     if (!selectedEntry) return [];
     const t = selectedEntry.team;
-    return mispricingMatchupsData.matchups.filter(
+    return notableGames.filter(
       (m) =>
         m.season === t.season &&
         (m.home_team === t.team_name || m.away_team === t.team_name)
     );
-  }, [selectedEntry]);
+  }, [selectedEntry, notableGames]);
 
   const filteredMatchups = useMemo(() => {
     const eligibleNames = new Set(eligibleTeams.map((e) => e.team.team_name));
-    return mispricingMatchupsData.matchups
+    return notableGames
       .filter((m) => {
         if (m.season !== season) return false;
         if (pool === "ncaa_tournament" && !m.is_ncaa_tournament) return false;
@@ -239,7 +263,7 @@ export function MispricingExplorer({
         return true;
       })
       .slice(0, 12);
-  }, [season, pool, activeConference, eligibleTeams]);
+  }, [season, pool, activeConference, eligibleTeams, notableGames]);
 
   const scatterOption: EChartsOption = useMemo(() => {
     const seriesByValuation: ValuationLabel[] = [
@@ -676,7 +700,7 @@ export function MispricingExplorer({
                   <div className="rounded bg-[#FAFAF7] p-2">
                     <dt className="text-slate-500">Newcomer</dt>
                     <dd className="mt-0.5 font-semibold text-slate-900">
-                      {formatPctOrDash(selectedEntry.team.newcomer_pts_share)}
+                      {formatPctOrDash(selectedEntry.team.newcomer_pts_share ?? null)}
                     </dd>
                   </div>
                   <div className="rounded bg-[#FAFAF7] p-2">

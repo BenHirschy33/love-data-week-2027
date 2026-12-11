@@ -4,7 +4,11 @@ import type {
   WeightMap,
 } from "../types/data";
 import { formatPct, formatSigned, type CourtSetting } from "./analytics";
-import { INGREDIENT_ORDER, presetWeightsToPercent } from "./rankingEngine";
+import {
+  INGREDIENT_ORDER,
+  createZeroWeightMap,
+  presetWeightsToPercent,
+} from "./rankingEngine";
 
 export interface SystemWinProb {
   id: "active_recipe" | "ml_optimal" | "efficiency_only" | "human_prior";
@@ -54,9 +58,10 @@ export function computeWeightedWinProbability(
   const pctWeights = normalizeWeightsToPct(weights);
   let weightedDiff = 0;
 
-  for (const id of INGREDIENT_ORDER) {
-    const pctA = teamA.ingredient_percentiles?.[id] ?? 50;
-    const pctB = teamB.ingredient_percentiles?.[id] ?? 50;
+  for (let i = 0; i < INGREDIENT_ORDER.length; i += 1) {
+    const id = INGREDIENT_ORDER[i];
+    const pctA = teamA.pcts?.[i] ?? teamA.ingredient_percentiles?.[id] ?? 50;
+    const pctB = teamB.pcts?.[i] ?? teamB.ingredient_percentiles?.[id] ?? 50;
     weightedDiff += ((pctA - pctB) / PERCENTILE_DIFF_SCALE) * (pctWeights[id] / 100);
   }
 
@@ -86,37 +91,23 @@ export function computeFourSystemProbabilities(
   logitScale = 1.35,
   hcaCoef = 0.55
 ): SystemWinProb[] {
-  const efficiencyOnlyWeights: WeightMap = {
-    ap_seed_prior: 0,
-    win_pct: 0,
+  const efficiencyOnlyWeights = createZeroWeightMap({
     off_eff: 50,
     def_eff: 50,
-    sos: 0,
-    consistency: 0,
-    bench_depth: 0,
-    star_power: 0,
-    homegrown_returning: 0,
-    transfer_experience: 0,
-  };
+  });
 
+  const apA = teamA.ap_seed_rank ?? teamA.ap_rank ?? null;
+  const apB = teamB.ap_seed_rank ?? teamB.ap_rank ?? null;
   const hasApOrSeed =
-    teamA.ap_rank !== null ||
-    teamB.ap_rank !== null ||
+    apA !== null ||
+    apB !== null ||
     teamA.ncaa_seed !== null ||
     teamB.ncaa_seed !== null;
 
-  const humanPriorWeights: WeightMap = {
+  const humanPriorWeights = createZeroWeightMap({
     ap_seed_prior: hasApOrSeed ? 70 : 0,
     win_pct: hasApOrSeed ? 30 : 100,
-    off_eff: 0,
-    def_eff: 0,
-    sos: 0,
-    consistency: 0,
-    bench_depth: 0,
-    star_power: 0,
-    homegrown_returning: 0,
-    transfer_experience: 0,
-  };
+  });
 
   const systems: Array<{
     id: SystemWinProb["id"];
@@ -179,20 +170,31 @@ export function computeFourSystemProbabilities(
 
 const ATTRIBUTION_LABELS: Record<IngredientId, string> = {
   ap_seed_prior: "AP / Seed",
+  net_wab: "NET / WAB",
+  ncaa_rpi: "NCAA RPI",
+  elo_rating: "Walk-Forward Elo",
   win_pct: "Win %",
   off_eff: "Offense AdjO",
   def_eff: "Defense AdjD",
+  efg_margin: "Shooting eFG%",
+  turnover_margin: "Ball Security",
+  reb_ftr_edge: "Glass & FT Rate",
   sos: "Schedule SOS",
+  road_neutral_win_pct: "Road & Neutral",
+  clutch_win_pct: "Close-Game Composure",
+  march_pedigree: "3-Yr March Pedigree",
+  momentum_last10: "Last-10 Momentum",
   consistency: "Consistency",
   bench_depth: "Bench Depth",
-  star_power: "Star Share",
+  star_reliance: "Star Share",
   homegrown_returning: "Homegrown Returning",
   transfer_experience: "Transfer Share",
 };
 
 function formatApOrSeed(team: TeamSeasonRecord): string {
   const parts: string[] = [];
-  if (team.ap_rank !== null) parts.push(`AP #${team.ap_rank}`);
+  const apRank = team.ap_seed_rank ?? team.ap_rank ?? null;
+  if (apRank !== null) parts.push(`AP #${apRank}`);
   if (team.ncaa_seed !== null) parts.push(`Seed #${team.ncaa_seed}`);
   return parts.length > 0 ? parts.join(" · ") : "Unranked";
 }
@@ -208,6 +210,12 @@ function formatIngredientRawValue(
   switch (id) {
     case "ap_seed_prior":
       return formatApOrSeed(team);
+    case "net_wab":
+      return team.net_wab_rank !== null ? `#${team.net_wab_rank}` : "N/A";
+    case "ncaa_rpi":
+      return team.rpi_rank !== null ? `#${team.rpi_rank}` : "N/A";
+    case "elo_rating":
+      return team.elo_rank !== null ? `#${team.elo_rank}` : "N/A";
     case "win_pct":
       return team.win_pct !== null && Number.isFinite(team.win_pct)
         ? `${formatPct(team.win_pct)} (${team.wins}-${team.losses})`
@@ -224,17 +232,19 @@ function formatIngredientRawValue(
         : "N/A";
     case "bench_depth":
       return formatNullablePct(team.bench_points_share);
-    case "star_power":
+    case "star_reliance":
       return formatNullablePct(team.top1_scoring_share);
     case "homegrown_returning":
       return formatNullablePct(team.returning_pts_share);
     case "transfer_experience":
       return formatNullablePct(team.transfer_pts_share);
+    default:
+      return "—";
   }
 }
 
 /**
- * Builds the 10-ingredient attribution breakdown comparing Team A vs. Team B,
+ * Builds the 20-ingredient attribution breakdown comparing Team A vs. Team B,
  * showing raw values, active weights (%), and which team holds the edge.
  */
 export function buildIngredientAttribution(
@@ -244,9 +254,9 @@ export function buildIngredientAttribution(
 ): IngredientAttributionRow[] {
   const pctWeights = normalizeWeightsToPct(activeWeights);
 
-  return INGREDIENT_ORDER.map((id) => {
-    const pctA = teamA.ingredient_percentiles?.[id] ?? 50;
-    const pctB = teamB.ingredient_percentiles?.[id] ?? 50;
+  return INGREDIENT_ORDER.map((id, i) => {
+    const pctA = teamA.pcts?.[i] ?? teamA.ingredient_percentiles?.[id] ?? 50;
+    const pctB = teamB.pcts?.[i] ?? teamB.ingredient_percentiles?.[id] ?? 50;
     const diff = pctA - pctB;
     const activeWeightPct = pctWeights[id] ?? 0;
     const weightedEdgeA = (diff * activeWeightPct) / 100;

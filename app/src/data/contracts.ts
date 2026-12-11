@@ -1,39 +1,118 @@
-import benchmarkRaw from "@data/benchmark_summary.json";
-import teamSeasonsRaw from "@data/team_seasons.json";
-import mispricingMatchupsRaw from "@data/mispricing_matchups.json";
-import purdueSpotlightRaw from "@data/purdue_spotlight.json";
 import rankingLabRaw from "@data/ranking_lab.json";
+import summaryDiagnosticsRaw from "@data/summary_and_diagnostics.json";
 import type {
-  BenchmarkSummary,
-  MispricingMatchupsContract,
+  IngredientId,
+  NotableGamesContract,
   PurdueSpotlightContract,
   RankingLabContract,
+  SummaryAndDiagnostics,
   TeamSeasonRecord,
   TeamSeasonsContract,
 } from "../types/data";
 
-export const benchmarkSummary = benchmarkRaw as unknown as BenchmarkSummary;
-export const teamSeasonsData = teamSeasonsRaw as unknown as TeamSeasonsContract;
-export const mispricingMatchupsData =
-  mispricingMatchupsRaw as unknown as MispricingMatchupsContract;
-export const purdueSpotlightData =
-  purdueSpotlightRaw as unknown as PurdueSpotlightContract;
+export const summaryDiagnosticsData =
+  summaryDiagnosticsRaw as unknown as SummaryAndDiagnostics;
+
+/** Compatibility alias for legacy components. */
+export const benchmarkSummary = summaryDiagnosticsData;
+
 export const rankingLabData = rankingLabRaw as unknown as RankingLabContract;
 
+let teamSeasonsPromise: Promise<TeamSeasonsContract> | null = null;
+let notableGamesPromise: Promise<NotableGamesContract> | null = null;
+let purdueSpotlightPromise: Promise<PurdueSpotlightContract> | null = null;
+
+function hydrateTeamSeasonRecord(
+  team: TeamSeasonRecord,
+  order: IngredientId[]
+): TeamSeasonRecord {
+  const pctMap = {} as Record<IngredientId, number>;
+  for (let i = 0; i < order.length; i += 1) {
+    pctMap[order[i]] = team.pcts?.[i] ?? 50;
+  }
+  return {
+    ...team,
+    ap_rank: team.ap_seed_rank,
+    ingredient_percentiles: pctMap,
+    source: "team_seasons",
+  };
+}
+
 /**
- * Combines 2024–2026 national team-season records with 2017–2023 Big Ten
- * spotlight records so the Matchup Simulator supports 2017–2026 while
- * preserving full national metadata for 2024–2026.
+ * Lazy-loads `team_seasons.json` via dynamic Vite import and caches the result.
  */
-export function buildSimulatorTeamPool(): TeamSeasonRecord[] {
+export function loadTeamSeasons(): Promise<TeamSeasonsContract> {
+  if (!teamSeasonsPromise) {
+    teamSeasonsPromise = import("@data/team_seasons.json")
+      .then((mod) => {
+        const raw = (mod.default ?? mod) as unknown as TeamSeasonsContract;
+        return {
+          ...raw,
+          teams: raw.teams.map((t) =>
+            hydrateTeamSeasonRecord(t, raw.ingredient_order)
+          ),
+        };
+      })
+      .catch((err) => {
+        teamSeasonsPromise = null;
+        throw err;
+      });
+  }
+  return teamSeasonsPromise;
+}
+
+/**
+ * Lazy-loads `notable_games.json` via dynamic Vite import and caches the result.
+ */
+export function loadNotableGames(): Promise<NotableGamesContract> {
+  if (!notableGamesPromise) {
+    notableGamesPromise = import("@data/notable_games.json")
+      .then((mod) => {
+        return (mod.default ?? mod) as unknown as NotableGamesContract;
+      })
+      .catch((err) => {
+        notableGamesPromise = null;
+        throw err;
+      });
+  }
+  return notableGamesPromise;
+}
+
+/**
+ * Lazy-loads `purdue_spotlight.json` via dynamic Vite import and caches the result.
+ */
+export function loadPurdueSpotlight(): Promise<PurdueSpotlightContract> {
+  if (!purdueSpotlightPromise) {
+    purdueSpotlightPromise = import("@data/purdue_spotlight.json")
+      .then((mod) => {
+        return (mod.default ?? mod) as unknown as PurdueSpotlightContract;
+      })
+      .catch((err) => {
+        purdueSpotlightPromise = null;
+        throw err;
+      });
+  }
+  return purdueSpotlightPromise;
+}
+
+/**
+ * Helper to build a combined 2017–2026 simulator team pool from loaded
+ * `team_seasons.json` and `purdue_spotlight.json`.
+ */
+export function buildSimulatorTeamPoolFromContracts(
+  teamSeasons: TeamSeasonsContract,
+  purdueSpotlight: PurdueSpotlightContract
+): TeamSeasonRecord[] {
   const byKey = new Map<string, TeamSeasonRecord>();
 
-  for (const team of teamSeasonsData.teams) {
+  for (const team of teamSeasons.teams) {
     const key = `${team.season}-${team.team_id}`;
     byKey.set(key, { ...team, source: "team_seasons" });
   }
 
-  for (const seasonBlock of purdueSpotlightData.seasons) {
+  const defaultPcts = Array.from({ length: 20 }, () => 50);
+
+  for (const seasonBlock of purdueSpotlight.seasons) {
     const sorted = [...seasonBlock.big_ten_teams].sort(
       (a, b) => b.adj_em - a.adj_em
     );
@@ -56,33 +135,23 @@ export function buildSimulatorTeamPool(): TeamSeasonRecord[] {
         adj_em: b10.adj_em,
         adj_em_rank: isPurdue ? p.adj_em_rank : idx + 1,
         adj_o: b10.adj_o,
+        ap_seed_rank: null,
         ap_rank: null,
-        avg_d1_experience: 1.5,
         bench_points_share: isPurdue ? p.bench_points_share : 0.24,
-        bt_adj_em_snapshot: null,
-        bt_rank_snapshot: null,
         conference: "Big Ten",
+        elo_rank: null,
+        final_losses: b10.losses,
+        final_wins: b10.wins,
         human_rank_equiv: isPurdue ? p.adj_em_rank : idx + 1,
-        ingredient_percentiles: {
-          ap_seed_prior: 50,
-          win_pct: 50,
-          off_eff: 50,
-          def_eff: 50,
-          sos: 50,
-          consistency: 50,
-          bench_depth: 50,
-          star_power: 50,
-          homegrown_returning: 50,
-          transfer_experience: 50,
-        },
-        logo: null,
         losses: b10.losses,
+        made_ncaa_tournament: b10.made_ncaa_tournament,
         mispricing_gap: 0,
         ncaa_seed: b10.made_ncaa_tournament ? idx + 1 : null,
         net_eff_std: isPurdue ? p.net_eff_std : 20.0,
-        newcomer_pts_share: 0.2,
+        net_wab_rank: null,
+        pcts: defaultPcts,
         returning_pts_share: 0.7,
-        scoring_hhi: isPurdue ? p.scoring_hhi : 0.145,
+        rpi_rank: null,
         season: seasonBlock.season,
         sos: b10.sos,
         team_id: b10.team_id,

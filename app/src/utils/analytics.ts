@@ -42,7 +42,7 @@ export function filterMispricingTeams(
       return false;
     }
 
-    if (filter.mode === "ap_top25" && team.ap_rank === null) {
+    if (filter.mode === "ap_top25" && (team.ap_seed_rank ?? team.ap_rank ?? null) === null) {
       return false;
     }
 
