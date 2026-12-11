@@ -149,6 +149,19 @@ test.describe("NCAAW 4-Tab Ranking & Bracket Lab App", () => {
       await expect(
         page.getByTestId("attribution-table").locator("tbody tr")
       ).toHaveCount(20);
+      await page
+        .getByRole("button", { name: /Top Drivers \(Active Weight > 0%\)/i })
+        .click();
+      const topDriversCount = await page
+        .getByTestId("attribution-table")
+        .locator("tbody tr")
+        .count();
+      expect(topDriversCount).toBeGreaterThan(0);
+      expect(topDriversCount).toBeLessThan(20);
+      await page.getByRole("button", { name: "All 20 Signals" }).click();
+      await expect(
+        page.getByTestId("attribution-table").locator("tbody tr")
+      ).toHaveCount(20);
       await assertNoOverflow();
 
       // Collapsible methodology toggle

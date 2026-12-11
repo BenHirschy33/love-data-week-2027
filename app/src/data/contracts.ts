@@ -38,6 +38,8 @@ function hydrateTeamSeasonRecord(
   };
 }
 
+const GHOST_TEAM_RE = /^Team\s+\d+$/i;
+
 /**
  * Lazy-loads `team_seasons.json` via dynamic Vite import and caches the result.
  */
@@ -48,9 +50,9 @@ export function loadTeamSeasons(): Promise<TeamSeasonsContract> {
         const raw = (mod.default ?? mod) as unknown as TeamSeasonsContract;
         return {
           ...raw,
-          teams: raw.teams.map((t) =>
-            hydrateTeamSeasonRecord(t, raw.ingredient_order)
-          ),
+          teams: raw.teams
+            .filter((t) => !GHOST_TEAM_RE.test(t.team_name.trim()))
+            .map((t) => hydrateTeamSeasonRecord(t, raw.ingredient_order)),
         };
       })
       .catch((err) => {

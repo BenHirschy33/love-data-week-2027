@@ -10,7 +10,9 @@ import {
   computeWeightedWinProbability,
   didHomeWinNotableGame,
   filterNotableGamesList,
+  isBigTenOrPurdueGame,
   normalizeWeightsToPct,
+  resolveNotableGameTeams,
 } from "../../src/utils/matchupSimulation";
 import { createZeroWeightMap } from "../../src/utils/rankingEngine";
 
@@ -171,5 +173,34 @@ describe("matchupSimulation utilities", () => {
 
     const first = ng.games[0];
     expect(typeof didHomeWinNotableGame(first)).toBe("boolean");
+  });
+
+  it("matches exact Big Ten teams and resolves renamed D1 programs", async () => {
+    const [ng, ts] = await Promise.all([loadNotableGames(), loadTeamSeasons()]);
+
+    const b10Games = filterNotableGamesList(ng.games, {
+      category: "big_ten_purdue",
+      season: "all",
+    });
+    expect(b10Games.length).toBeGreaterThan(200);
+    expect(b10Games.every((g) => isBigTenOrPurdueGame(g))).toBe(true);
+
+    // Ensure non-Big Ten lookalikes are excluded
+    const sampleLookalike = {
+      ...ng.games[0],
+      home_team: "Iowa State Cyclones",
+      away_team: "Purdue Fort Wayne Mastodons",
+    };
+    expect(isBigTenOrPurdueGame(sampleLookalike)).toBe(false);
+
+    // Renamed 2022 March Madness teams resolve cleanly
+    const albanyGame = ng.games.find(
+      (g) => g.season === 2022 && g.away_team === "Albany Great Danes"
+    );
+    expect(albanyGame).toBeDefined();
+    const pool2022 = ts.teams.filter((t) => t.season === 2022);
+    const resolved = resolveNotableGameTeams(albanyGame!, pool2022);
+    expect(resolved.home?.team_name).toBe("Louisville Cardinals");
+    expect(resolved.away?.team_name).toBe("UAlbany Great Danes");
   });
 });

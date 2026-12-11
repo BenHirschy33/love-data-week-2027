@@ -49,7 +49,7 @@ export function normalizeWeightsToPct(weights: WeightMap): WeightMap {
 
 /**
  * Computes a calibrated pre-game win probability for Team A vs. Team B
- * using their 10 `ingredient_percentiles`, a `WeightMap`, and court location.
+ * using their 20 `ingredient_percentiles`, a `WeightMap`, and court location.
  */
 export function computeWeightedWinProbability(
   teamA: TeamSeasonRecord,
@@ -122,7 +122,7 @@ export function computeFourSystemProbabilities(
     {
       id: "active_recipe",
       label: "Your Active 100% Recipe",
-      subtitle: "Custom 10-factor weights + HCA",
+      subtitle: "Custom 20-signal weights + HCA",
       weights: activeWeights,
     },
     {
@@ -265,29 +265,60 @@ export interface NotableGameFilterOptions {
   round?: string;
 }
 
-const BIG_TEN_TEAM_KEYWORDS = [
-  "Purdue",
-  "Indiana",
-  "Iowa",
-  "Ohio State",
-  "Michigan",
-  "Maryland",
-  "UCLA",
-  "USC",
-  "Oregon",
-  "Washington",
-  "Illinois",
-  "Nebraska",
-  "Minnesota",
-  "Wisconsin",
-  "Penn State",
-  "Rutgers",
-  "Northwestern",
-];
+const BIG_TEN_TEAM_NAMES = new Set([
+  "Illinois Fighting Illini",
+  "Indiana Hoosiers",
+  "Iowa Hawkeyes",
+  "Maryland Terrapins",
+  "Michigan State Spartans",
+  "Michigan Wolverines",
+  "Minnesota Golden Gophers",
+  "Nebraska Cornhuskers",
+  "Northwestern Wildcats",
+  "Ohio State Buckeyes",
+  "Oregon Ducks",
+  "Penn State Lady Lions",
+  "Purdue Boilermakers",
+  "Rutgers Scarlet Knights",
+  "UCLA Bruins",
+  "USC Trojans",
+  "Washington Huskies",
+  "Wisconsin Badgers",
+]);
+
+const TEAM_NAME_ALIASES: Record<string, string> = {
+  "George Washington Colonials": "George Washington Revolutionaries",
+  "Albany Great Danes": "UAlbany Great Danes",
+  "IUPUI Jaguars": "IU Indianapolis Jaguars",
+  "UMass Minutewomen": "Massachusetts Minutewomen",
+  "New Orleans Privateers": "LSU New Orleans Privateers",
+  "Appalachian State Mountaineers": "App State Mountaineers",
+};
+
+/**
+ * Resolves a notable historical game's home and away team records within a
+ * season pool, accounting for program renames across seasons.
+ */
+export function resolveNotableGameTeams(
+  game: NotableGame,
+  poolForSeason: TeamSeasonRecord[]
+): { home: TeamSeasonRecord | undefined; away: TeamSeasonRecord | undefined } {
+  const findTeam = (rawName: string): TeamSeasonRecord | undefined => {
+    const exact = poolForSeason.find((t) => t.team_name === rawName);
+    if (exact) return exact;
+    const alias = TEAM_NAME_ALIASES[rawName];
+    return alias ? poolForSeason.find((t) => t.team_name === alias) : undefined;
+  };
+  return {
+    home: findTeam(game.home_team),
+    away: findTeam(game.away_team),
+  };
+}
 
 export function isBigTenOrPurdueGame(game: NotableGame): boolean {
-  return BIG_TEN_TEAM_KEYWORDS.some(
-    (kw) => game.home_team.includes(kw) || game.away_team.includes(kw)
+  return (
+    BIG_TEN_TEAM_NAMES.has(game.home_team) ||
+    BIG_TEN_TEAM_NAMES.has(game.away_team)
   );
 }
 

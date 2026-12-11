@@ -646,7 +646,8 @@ export function MispricingExplorer({
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
             <h3 className="text-sm font-bold text-slate-900">
-              {conferenceSummary.conference} Mispricing Summary ({season})
+              {conferenceSummary.conference} Mispricing Summary (
+              {season === "all" ? "2017–2026" : season})
             </h3>
             <span className="text-xs text-slate-600 tabular-nums">
               {conferenceSummary.nTeams} teams in pool ·{" "}
@@ -691,7 +692,7 @@ export function MispricingExplorer({
         </div>
       )}
 
-      {/* Main Chart + Team Mispricing & 10-Ingredient Profile */}
+      {/* Main Chart + Team Mispricing & 20-Ingredient Profile */}
       <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="rounded-lg border border-slate-200 bg-white p-4 lg:col-span-2">
           <div className="mb-2 flex items-center justify-between">

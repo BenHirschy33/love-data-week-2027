@@ -12,6 +12,7 @@ import {
   didHomeWinNotableGame,
   filterNotableGamesList,
   normalizeWeightsToPct,
+  resolveNotableGameTeams,
   type NotableGameCategory,
 } from "../utils/matchupSimulation";
 import type { IngredientGroup } from "../types/data";
@@ -79,11 +80,15 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
     };
   }, []);
 
+  const GHOST_TEAM_RE = /^Team\s+\d+$/i;
   const teamPool = useMemo(
     () =>
-      [...rawTeams].sort(
-        (a, b) => b.season - a.season || a.team_name.localeCompare(b.team_name)
-      ),
+      rawTeams
+        .filter((t) => !GHOST_TEAM_RE.test(t.team_name.trim()))
+        .sort(
+          (a, b) =>
+            b.season - a.season || a.team_name.localeCompare(b.team_name)
+        ),
     [rawTeams]
   );
 
@@ -198,6 +203,18 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
     return rows;
   }, [teamA, teamB, resolvedWeights, driverFilter]);
 
+  const selectedGameResolved = useMemo(() => {
+    if (!selectedNotableGame) return true;
+    const poolForSeason = teamPool.filter(
+      (t) => t.season === selectedNotableGame.season
+    );
+    const { home, away } = resolveNotableGameTeams(
+      selectedNotableGame,
+      poolForSeason
+    );
+    return Boolean(home && away);
+  }, [selectedNotableGame, teamPool]);
+
   const applyNotableGame = (gameIdStr: string) => {
     if (!gameIdStr) {
       setSelectedGameId(null);
@@ -208,8 +225,7 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
     if (!game) return;
 
     const poolForSeason = teamPool.filter((t) => t.season === game.season);
-    const home = poolForSeason.find((t) => t.team_name === game.home_team);
-    const away = poolForSeason.find((t) => t.team_name === game.away_team);
+    const { home, away } = resolveNotableGameTeams(game, poolForSeason);
     setSelectedGameId(gid);
     if (home && away) {
       setSeasonA(game.season);
@@ -342,7 +358,7 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
             <option value="">
               -- Pick a historical game ({filteredNotableGames.length} matching) --
             </option>
-            {filteredNotableGames.slice(0, 150).map((g) => (
+            {filteredNotableGames.map((g) => (
               <option key={g.game_id} value={String(g.game_id)}>
                 {g.season} · {g.round_label || g.context.replace("_", " ")} ·{" "}
                 {g.away_team} ({g.away_score}) @ {g.home_team} ({g.home_score})
@@ -355,14 +371,28 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
         {/* Actual Historical Final Score & Pre-Game Picks */}
         {selectedNotableGame && (() => {
           const homeWon = didHomeWinNotableGame(selectedNotableGame);
-          const activeRecipeProb =
-            fourSystems.find((s) => s.id === "active_recipe")?.teamAWinProb ??
-            0.5;
-          const pickers = [
+          const activeRecipeProb = selectedGameResolved
+            ? (fourSystems.find((s) => s.id === "active_recipe")?.teamAWinProb ??
+              null)
+            : null;
+          const pickers: Array<{
+            label: string;
+            homeProb: number | null;
+            correct: boolean | null;
+            highlight: boolean;
+          }> = [
             {
-              label: "Your Active Recipe",
-              homeProb: activeRecipeProb,
-              correct: (activeRecipeProb >= 0.5) === homeWon,
+              label: selectedGameResolved
+                ? "Your Active Recipe"
+                : "Logged Hybrid Model",
+              homeProb: selectedGameResolved
+                ? activeRecipeProb
+                : selectedNotableGame.hybrid_roster_home_prob,
+              correct: selectedGameResolved
+                ? activeRecipeProb !== null
+                  ? (activeRecipeProb >= 0.5) === homeWon
+                  : null
+                : (selectedNotableGame.hybrid_roster_home_prob >= 0.5) === homeWon,
               highlight: true,
             },
             {
@@ -420,6 +450,11 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
                       )
                     </span>
                   </p>
+                  {!selectedGameResolved && (
+                    <p className="mt-1 text-xs text-amber-900">
+                      Non-D1 or unrostered opponent lacks a 20-signal team-season profile; showing logged pre-game probabilities without updating the Team A / B comparator below.
+                    </p>
+                  )}
                 </div>
                 {selectedNotableGame.upset && (
                   <span className="rounded-full bg-[#D55E00]/15 px-2.5 py-0.5 text-xs font-bold text-[#D55E00]">
@@ -441,14 +476,18 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
                     <p className="font-semibold text-slate-700">{pk.label}</p>
                     <p
                       className={`mt-0.5 font-bold ${
-                        pk.correct ? "text-[#009E73]" : "text-[#D55E00]"
+                        pk.correct === null
+                          ? "text-slate-500"
+                          : pk.correct
+                            ? "text-[#009E73]"
+                            : "text-[#D55E00]"
                       }`}
                     >
-                      {pk.correct ? "Picked Winner" : "Missed"} (
-                      {formatPct(
-                        pk.homeProb >= 0.5 ? pk.homeProb : 1 - pk.homeProb
-                      )}
-                      )
+                      {pk.correct === null || pk.homeProb === null
+                        ? "Unavailable"
+                        : `${pk.correct ? "Picked Winner" : "Missed"} (${formatPct(
+                            pk.homeProb >= 0.5 ? pk.homeProb : 1 - pk.homeProb
+                          )})`}
                     </p>
                   </div>
                 ))}

@@ -75,6 +75,7 @@ data/raw/*
 node_modules/
 app/dist/
 app/build/
+*.tsbuildinfo
 .next/
 .vite/
 npm-debug.log*
