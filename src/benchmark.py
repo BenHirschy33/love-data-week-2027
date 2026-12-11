@@ -20,11 +20,23 @@ from src.barttorvik import (
     build_barttorvik_crosswalk,
     fetch_barttorvik_season,
 )
-from src.config import DEFAULT_CONFIG, LeagueConfig
+from src.config import DEFAULT_CONFIG, INGREDIENT_ORDER, LeagueConfig
 from src.efficiency import FOUR_FACTOR_COLS, compute_walkforward_efficiency
-from src.loader import load_game_box, load_games, load_team_box, load_teams
-from src.ranking_lab import INGREDIENT_KEYS, build_ranking_lab_payload
+from src.loader import (
+    apply_supplemental_seeds,
+    load_game_box,
+    load_games,
+    load_supplemental_seeds,
+    load_team_box,
+    load_teams,
+)
+from src.official_rankings import compute_official_rankings
+from src.ranking_lab import (
+    build_ranking_lab_payload,
+    identify_conference_tournament_expr,
+)
 from src.roster import compute_athlete_prior_history, compute_walkforward_roster_features
+from src.signals import attach_matchup_signal_diffs, compute_walkforward_signals
 
 PURDUE_TEAM_ID = 2509
 BIG_TEN_CONFERENCE_ID = 7
@@ -688,11 +700,109 @@ def _load_barttorvik_reference(
     }
 
 
+def _attach_official_system_probs(
+    pred_df: pl.DataFrame,
+    official_rankings: pl.DataFrame,
+) -> pl.DataFrame:
+    """Attach strictly walk-forward `pred_net_wab_prob`, `pred_ncaa_rpi_prob`, `pred_elo_prob`."""
+    if pred_df.is_empty():
+        return pred_df.with_columns(
+            pl.lit(0.5, dtype=pl.Float64).alias("pred_net_wab_prob"),
+            pl.lit(0.5, dtype=pl.Float64).alias("pred_ncaa_rpi_prob"),
+            pl.lit(0.5, dtype=pl.Float64).alias("pred_elo_prob"),
+        )
+
+    sys_cols = ["net_wab", "ncaa_rpi", "elo_rating"]
+    home_off = official_rankings.select(
+        [
+            "season",
+            pl.col("team_id").alias("home_id"),
+            "game_date",
+            *[pl.col(c).cast(pl.Float64).alias(f"_h_{c}") for c in sys_cols],
+        ]
+    )
+    away_off = official_rankings.select(
+        [
+            "season",
+            pl.col("team_id").alias("away_id"),
+            "game_date",
+            *[pl.col(c).cast(pl.Float64).alias(f"_a_{c}") for c in sys_cols],
+        ]
+    )
+
+    fallbacks = {"net_wab": 0.0, "ncaa_rpi": 0.5, "elo_rating": 1500.0}
+    joined = (
+        pred_df.join(home_off, on=["season", "home_id", "game_date"], how="left")
+        .join(away_off, on=["season", "away_id", "game_date"], how="left")
+        .with_columns(
+            [
+                (
+                    pl.col(f"_h_{c}").fill_null(fallbacks[c])
+                    - pl.col(f"_a_{c}").fill_null(fallbacks[c])
+                ).alias(f"_diff_{c}")
+                for c in sys_cols
+            ]
+        )
+    )
+
+    seasons = sorted(int(s) for s in joined["season"].unique().to_list())
+    frames: list[pl.DataFrame] = []
+    prob_map = {
+        "net_wab": "pred_net_wab_prob",
+        "ncaa_rpi": "pred_ncaa_rpi_prob",
+        "elo_rating": "pred_elo_prob",
+    }
+    analytic_scales = {"net_wab": 0.25, "ncaa_rpi": 8.0, "elo_rating": 1.0 / 173.7178}
+
+    for s in seasons:
+        test_s = joined.filter(pl.col("season") == s)
+        train_s = joined.filter(pl.col("season") < s)
+        new_cols: list[pl.Series] = []
+        for col in sys_cols:
+            diff_col = f"_diff_{col}"
+            x_test = np.column_stack(
+                [
+                    test_s[diff_col].to_numpy().astype(np.float64),
+                    test_s["hca_sign"].to_numpy().astype(np.float64),
+                ]
+            )
+            if len(train_s) >= 20 and train_s["home_win"].n_unique() >= 2:
+                x_tr = np.column_stack(
+                    [
+                        train_s[diff_col].to_numpy().astype(np.float64),
+                        train_s["hca_sign"].to_numpy().astype(np.float64),
+                    ]
+                )
+                y_tr = train_s["home_win"].to_numpy().astype(np.float64)
+                clf = Pipeline(
+                    [
+                        ("imp", SimpleImputer(strategy="median")),
+                        ("scaler", StandardScaler()),
+                        ("lr", LogisticRegression(C=1.0, max_iter=500)),
+                    ]
+                )
+                clf.fit(x_tr, y_tr)
+                probs = clf.predict_proba(x_test)[:, 1]
+            else:
+                logit = analytic_scales[col] * x_test[:, 0] + 0.55 * x_test[:, 1]
+                probs = 1.0 / (1.0 + np.exp(-np.clip(logit, -20.0, 20.0)))
+            new_cols.append(pl.Series(prob_map[col], _clip_probs(probs)))
+        frames.append(test_s.with_columns(new_cols))
+
+    drop_cols = (
+        [f"_h_{c}" for c in sys_cols]
+        + [f"_a_{c}" for c in sys_cols]
+        + [f"_diff_{c}" for c in sys_cols]
+    )
+    return pl.concat(frames).drop(drop_cols).sort(["season", "game_date", "game_id"])
+
+
 def _build_team_season_snapshots(
     games: pl.DataFrame,
     efficiency: pl.DataFrame,
     roster: pl.DataFrame,
     teams_df: pl.DataFrame,
+    team_signals_df: pl.DataFrame | None = None,
     config: LeagueConfig = DEFAULT_CONFIG,
 ) -> pl.DataFrame:
     """Build strictly pre-tournament D1 team-season feature snapshots."""
@@ -823,9 +933,8 @@ def _build_team_season_snapshots(
             "abbreviation",
             "conference_id",
             "conference_short_name",
-            "logo",
         ]
-    )
+    ).filter(pl.col("display_name").is_not_null())
 
     base = (
         latest_eff.join(latest_ros, on=["season", "team_id"], how="left")
@@ -834,23 +943,38 @@ def _build_team_season_snapshots(
         .join(latest_ap, on=["season", "team_id"], how="left")
         .join(ncaa_teams, on=["season", "team_id"], how="left")
         .join(team_meta, on="team_id", how="inner")
-        .with_columns(
-            pl.col("made_ncaa_tournament").fill_null(False),
-            pl.col("adj_em")
-            .rank(method="ordinal", descending=True)
-            .over("season")
-            .cast(pl.Int64)
-            .alias("adj_em_rank"),
-        )
     )
-    return base
+
+    if team_signals_df is not None and not team_signals_df.is_empty():
+        latest_sigs = (
+            _pre_tourney(team_signals_df)
+            .sort(["season", "team_id", "game_date"])
+            .group_by(["season", "team_id"])
+            .last()
+            .drop("game_date")
+        )
+        sig_keep = [c for c in INGREDIENT_ORDER if c in latest_sigs.columns]
+        base = base.join(
+            latest_sigs.select(["season", "team_id", *sig_keep]),
+            on=["season", "team_id"],
+            how="left",
+        )
+
+    return base.with_columns(
+        pl.col("made_ncaa_tournament").fill_null(False),
+        pl.col("adj_em")
+        .rank(method="ordinal", descending=True)
+        .over("season")
+        .cast(pl.Int64)
+        .alias("adj_em_rank"),
+    )
 
 
 def _build_all_team_seasons(
     team_seasons_df: pl.DataFrame,
     bt_xwalk: pl.DataFrame | None,
 ) -> list[dict[str, Any]]:
-    """Build all D1 team-seasons (2017–2026) with continuity & 10-ingredient percentiles."""
+    """Build pure D1 team-seasons (2017–2026) with compact 20-signal percentiles & 4 ranks."""
     sub = team_seasons_df
 
     if bt_xwalk is not None and not bt_xwalk.is_empty():
@@ -860,6 +984,11 @@ def _build_all_team_seasons(
         sub = sub.with_columns(
             pl.lit(None, dtype=pl.Int64).alias("bt_rank"),
             pl.lit(None, dtype=pl.Float64).alias("bt_adj_em"),
+        )
+
+    def _col_or_null(name: str) -> pl.Expr:
+        return (
+            pl.col(name).cast(pl.Float64) if name in sub.columns else pl.lit(None, dtype=pl.Float64)
         )
 
     sub = sub.with_columns(
@@ -876,14 +1005,24 @@ def _build_all_team_seasons(
         .then(68.0 - ((pl.col("ncaa_seed").cast(pl.Float64) - 1.0) * 4.0 + 2.0))
         .otherwise(0.0)
         .alias("_ing_ap_seed_prior"),
-        pl.col("adj_o").cast(pl.Float64).alias("_ing_off_eff"),
-        (-pl.col("adj_d").cast(pl.Float64)).alias("_ing_def_eff"),
-        pl.col("sos").cast(pl.Float64).alias("_ing_sos"),
-        (-pl.col("net_eff_std").cast(pl.Float64)).alias("_ing_consistency"),
-        pl.col("bench_points_share").cast(pl.Float64).alias("_ing_bench_depth"),
-        pl.col("top1_scoring_share").cast(pl.Float64).alias("_ing_star_power"),
-        pl.col("returning_pts_share").cast(pl.Float64).alias("_ing_homegrown_returning"),
-        pl.col("transfer_pts_share").cast(pl.Float64).alias("_ing_transfer_experience"),
+        _col_or_null("net_wab").alias("_ing_net_wab"),
+        _col_or_null("ncaa_rpi").alias("_ing_ncaa_rpi"),
+        _col_or_null("elo_rating").alias("_ing_elo_rating"),
+        _col_or_null("adj_o").alias("_ing_off_eff"),
+        (-_col_or_null("adj_d")).alias("_ing_def_eff"),
+        _col_or_null("efg_margin").alias("_ing_efg_margin"),
+        _col_or_null("turnover_margin").alias("_ing_turnover_margin"),
+        _col_or_null("reb_ftr_edge").alias("_ing_reb_ftr_edge"),
+        _col_or_null("sos").alias("_ing_sos"),
+        _col_or_null("road_neutral_win_pct").alias("_ing_road_neutral_win_pct"),
+        _col_or_null("clutch_win_pct").alias("_ing_clutch_win_pct"),
+        _col_or_null("march_pedigree").alias("_ing_march_pedigree"),
+        _col_or_null("momentum_last10").alias("_ing_momentum_last10"),
+        (-_col_or_null("net_eff_std")).alias("_ing_consistency"),
+        _col_or_null("bench_points_share").alias("_ing_bench_depth"),
+        _col_or_null("top1_scoring_share").alias("_ing_star_reliance"),
+        _col_or_null("returning_pts_share").alias("_ing_homegrown_returning"),
+        _col_or_null("transfer_pts_share").alias("_ing_transfer_experience"),
     ).with_columns(
         pl.col("_win_pct").alias("_ing_win_pct"),
         pl.col("_win_pct")
@@ -891,11 +1030,31 @@ def _build_all_team_seasons(
         .over("season")
         .cast(pl.Int64)
         .alias("win_pct_rank"),
+        pl.col("_ing_ap_seed_prior")
+        .rank(method="ordinal", descending=True)
+        .over("season")
+        .cast(pl.Int64)
+        .alias("ap_seed_rank"),
+        pl.col("_ing_net_wab")
+        .rank(method="ordinal", descending=True)
+        .over("season")
+        .cast(pl.Int64)
+        .alias("net_wab_rank"),
+        pl.col("_ing_ncaa_rpi")
+        .rank(method="ordinal", descending=True)
+        .over("season")
+        .cast(pl.Int64)
+        .alias("rpi_rank"),
+        pl.col("_ing_elo_rating")
+        .rank(method="ordinal", descending=True)
+        .over("season")
+        .cast(pl.Int64)
+        .alias("elo_rank"),
     )
 
-    # Compute within-season 0..100 percentiles for all 10 ingredients
+    # Compute within-season 0..100 percentiles for all 20 ingredients
     pct_exprs: list[pl.Expr] = []
-    for ing_key in INGREDIENT_KEYS:
+    for ing_key in INGREDIENT_ORDER:
         src_col = f"_ing_{ing_key}"
         n_valid = pl.col(src_col).is_not_null().sum().over("season")
         rk = pl.col(src_col).rank(method="average", descending=False).over("season")
@@ -942,111 +1101,152 @@ def _build_all_team_seasons(
             row.get("final_losses") if row.get("final_losses") is not None else losses
         )
         total_g = wins + losses
-        ing_pcts = {ing_key: round(float(row[f"_pct_{ing_key}"]), 1) for ing_key in INGREDIENT_KEYS}
-        records.append(
-            {
-                "season": int(row["season"]),
-                "team_id": int(row["team_id"]),
-                "team_name": row.get("display_name") or f"Team {row['team_id']}",
-                "abbreviation": row.get("abbreviation"),
-                "conference": row.get("conference_short_name"),
-                "logo": row.get("logo"),
-                "wins": wins,
-                "losses": losses,
-                "final_wins": final_wins,
-                "final_losses": final_losses,
-                "win_pct": round(wins / total_g, 4) if total_g > 0 else None,
-                "win_pct_rank": int(row["win_pct_rank"])
-                if row.get("win_pct_rank") is not None
-                else None,
-                "made_ncaa_tournament": bool(row.get("made_ncaa_tournament")),
-                "ap_rank": int(ap_rank) if ap_rank is not None else None,
-                "ncaa_seed": int(ncaa_seed) if ncaa_seed is not None else None,
-                "human_rank_equiv": human_equiv,
-                "adj_em_rank": adj_em_rank,
-                "mispricing_gap": gap,
-                "valuation": val_label,
-                "adj_o": _safe_float(row.get("adj_o"), 2),
-                "adj_d": _safe_float(row.get("adj_d"), 2),
-                "adj_em": _safe_float(row.get("adj_em"), 2),
-                "sos": _safe_float(row.get("sos"), 2),
-                "top1_scoring_share": _safe_float(row.get("top1_scoring_share"), 4),
-                "scoring_hhi": _safe_float(row.get("scoring_hhi"), 4),
-                "bench_points_share": _safe_float(row.get("bench_points_share"), 4),
-                "returning_pts_share": _safe_float(row.get("returning_pts_share"), 4),
-                "transfer_pts_share": _safe_float(row.get("transfer_pts_share"), 4),
-                "newcomer_pts_share": _safe_float(row.get("newcomer_pts_share"), 4),
-                "avg_d1_experience": _safe_float(row.get("avg_d1_experience"), 2),
-                "net_eff_std": _safe_float(row.get("net_eff_std"), 2),
-                "bt_rank_snapshot": int(row["bt_rank"]) if row.get("bt_rank") is not None else None,
-                "bt_adj_em_snapshot": _safe_float(row.get("bt_adj_em"), 2),
-                "ingredient_percentiles": ing_pcts,
-            }
-        )
+        pcts = [int(round(float(row[f"_pct_{k}"]))) for k in INGREDIENT_ORDER]
+        rec: dict[str, Any] = {
+            "season": int(row["season"]),
+            "team_id": int(row["team_id"]),
+            "team_name": row.get("display_name"),
+            "abbreviation": row.get("abbreviation"),
+            "conference": row.get("conference_short_name"),
+            "wins": wins,
+            "losses": losses,
+            "final_wins": final_wins,
+            "final_losses": final_losses,
+            "win_pct": round(wins / total_g, 3) if total_g > 0 else None,
+            "win_pct_rank": int(row["win_pct_rank"])
+            if row.get("win_pct_rank") is not None
+            else None,
+            "ap_seed_rank": int(row["ap_seed_rank"])
+            if row.get("ap_seed_rank") is not None
+            else None,
+            "net_wab_rank": int(row["net_wab_rank"])
+            if row.get("net_wab_rank") is not None
+            else None,
+            "rpi_rank": int(row["rpi_rank"]) if row.get("rpi_rank") is not None else None,
+            "elo_rank": int(row["elo_rank"]) if row.get("elo_rank") is not None else None,
+            "made_ncaa_tournament": bool(row.get("made_ncaa_tournament")),
+            "adj_em_rank": adj_em_rank,
+            "valuation": val_label,
+            "adj_o": _safe_float(row.get("adj_o"), 1),
+            "adj_d": _safe_float(row.get("adj_d"), 1),
+            "adj_em": _safe_float(row.get("adj_em"), 1),
+            "sos": _safe_float(row.get("sos"), 1),
+            "top1_scoring_share": _safe_float(row.get("top1_scoring_share"), 2),
+            "bench_points_share": _safe_float(row.get("bench_points_share"), 2),
+            "returning_pts_share": _safe_float(row.get("returning_pts_share"), 2),
+            "transfer_pts_share": _safe_float(row.get("transfer_pts_share"), 2),
+            "net_eff_std": _safe_float(row.get("net_eff_std"), 1),
+            "pcts": pcts,
+        }
+        if ap_rank is not None:
+            rec["ap_rank"] = int(ap_rank)
+        if ncaa_seed is not None:
+            rec["ncaa_seed"] = int(ncaa_seed)
+        if human_equiv is not None:
+            rec["human_rank_equiv"] = human_equiv
+        if gap is not None:
+            rec["mispricing_gap"] = gap
+        if row.get("bt_rank") is not None:
+            rec["bt_rank_snapshot"] = int(row["bt_rank"])
+        if row.get("bt_adj_em") is not None:
+            rec["bt_adj_em_snapshot"] = _safe_float(row.get("bt_adj_em"), 2)
+        records.append(rec)
     return records
 
 
-def _build_mispricing_matchups(
-    pred_ranked: pl.DataFrame,
-    max_rows: int = 150,
+def _build_notable_games(
+    pred_18_26: pl.DataFrame,
+    pred_24_26: pl.DataFrame,
+    bracket_trees: dict[str, Any],
+    max_reg_rows: int = 250,
+    config: LeagueConfig = DEFAULT_CONFIG,
 ) -> list[dict[str, Any]]:
-    """Extract top notable disagreement & upset matchups from 2024–2026."""
-    if pred_ranked.is_empty():
-        return []
+    """Build all March Madness games (2018-2026) + top 250 Reg/Conf Tourney notable matchups."""
+    round_by_gid: dict[int, str] = {}
+    for tree in bracket_trees.get("trees", {}).values():
+        for node in tree.get("nodes", []):
+            round_by_gid[int(node["game_id"])] = str(node["round_label"])
 
-    enriched = pred_ranked.with_columns(
-        ((pl.col("pred_sos_eff_prob") >= 0.5) != (pl.col("pred_ap_seed_prob") >= 0.5)).alias(
-            "disagreement"
-        ),
-        ((pl.col("pred_ap_seed_prob") >= 0.5) != (pl.col("home_win") == 1.0)).alias("upset"),
-        (pl.col("pred_sos_eff_prob") - pl.col("pred_ap_seed_prob")).abs().alias("_prob_gap"),
-    )
-
-    notable = (
-        enriched.filter(pl.col("disagreement") | pl.col("upset"))
-        .sort(
-            ["disagreement", "is_ncaa_tourney", "_prob_gap"],
-            descending=[True, True, True],
+    def _row_to_dict(row: dict[str, Any], ctx: str) -> dict[str, Any]:
+        home_win = row["home_win"] == 1.0
+        h_rank = row.get("home_current_rank")
+        a_rank = row.get("away_current_rank")
+        h_seed = int(h_rank) if h_rank is not None and h_rank < config.unranked_sentinel else None
+        a_seed = int(a_rank) if a_rank is not None and a_rank < config.unranked_sentinel else None
+        ap_p = row.get("pred_ap_seed_prob")
+        sos_p = row.get("pred_sos_eff_prob")
+        disagree = (
+            (sos_p >= 0.5) != (ap_p >= 0.5) if (sos_p is not None and ap_p is not None) else False
         )
-        .head(max_rows)
-    )
+        upset = (ap_p >= 0.5) != home_win if ap_p is not None else False
+        rec: dict[str, Any] = {
+            "game_id": int(row["game_id"]),
+            "season": int(row["season"]),
+            "game_date": row["game_date"].isoformat(),
+            "context": ctx,
+            "is_ncaa_tournament": bool(row["is_ncaa_tourney"]),
+            "home_team": row.get("home_display_name"),
+            "away_team": row.get("away_display_name"),
+            "home_score": int(row["home_score"]),
+            "away_score": int(row["away_score"]),
+            "winner": row.get("home_display_name") if home_win else row.get("away_display_name"),
+            "home_adj_em": _safe_float(row.get("home_adj_em"), 2),
+            "away_adj_em": _safe_float(row.get("away_adj_em"), 2),
+            "ap_seed_home_prob": _safe_float(ap_p, 3),
+            "net_wab_home_prob": _safe_float(row.get("pred_net_wab_prob"), 3),
+            "ncaa_rpi_home_prob": _safe_float(row.get("pred_ncaa_rpi_prob"), 3),
+            "elo_home_prob": _safe_float(row.get("pred_elo_prob"), 3),
+            "sos_eff_home_prob": _safe_float(sos_p, 3),
+            "hybrid_roster_home_prob": _safe_float(row.get("pred_hybrid_prob"), 3),
+            "ensemble_home_prob": _safe_float(row.get("pred_ensemble_prob"), 3),
+            "disagreement": bool(disagree),
+            "upset": bool(upset),
+        }
+        if row["is_ncaa_tourney"]:
+            rec["round_label"] = round_by_gid.get(int(row["game_id"]))
+        if h_seed is not None:
+            rec["home_rank_or_seed"] = h_seed
+        if a_seed is not None:
+            rec["away_rank_or_seed"] = a_seed
+        return rec
 
     records: list[dict[str, Any]] = []
-    for row in notable.iter_rows(named=True):
-        home_win = row["home_win"] == 1.0
-        sos_correct = (row["pred_sos_eff_prob"] >= 0.5) == home_win
-        ap_correct = (row["pred_ap_seed_prob"] >= 0.5) == home_win
-        records.append(
-            {
-                "game_id": int(row["game_id"]),
-                "season": int(row["season"]),
-                "game_date": row["game_date"].isoformat(),
-                "is_ncaa_tournament": bool(row["is_ncaa_tourney"]),
-                "home_team": row.get("home_display_name"),
-                "away_team": row.get("away_display_name"),
-                "home_score": int(row["home_score"]),
-                "away_score": int(row["away_score"]),
-                "winner": row.get("home_display_name")
-                if home_win
-                else row.get("away_display_name"),
-                "home_rank_or_seed": int(row["home_current_rank"])
-                if row["home_current_rank"] < 99
-                else None,
-                "away_rank_or_seed": int(row["away_current_rank"])
-                if row["away_current_rank"] < 99
-                else None,
-                "home_adj_em": _safe_float(row.get("home_adj_em"), 2),
-                "away_adj_em": _safe_float(row.get("away_adj_em"), 2),
-                "ap_seed_home_prob": _safe_float(row.get("pred_ap_seed_prob"), 4),
-                "sos_eff_home_prob": _safe_float(row.get("pred_sos_eff_prob"), 4),
-                "hybrid_roster_home_prob": _safe_float(row.get("pred_hybrid_prob"), 4),
-                "ensemble_home_prob": _safe_float(row.get("pred_ensemble_prob"), 4),
-                "disagreement": bool(row["disagreement"]),
-                "upset": bool(row["upset"]),
-                "sos_eff_correct": bool(sos_correct),
-                "ap_seed_correct": bool(ap_correct),
-            }
+    mm_df = pred_18_26.filter(pl.col("is_ncaa_tourney")).sort(["season", "game_date", "game_id"])
+    for row in mm_df.iter_rows(named=True):
+        records.append(_row_to_dict(row, "march_madness"))
+
+    non_mm = pred_24_26.filter(~pl.col("is_ncaa_tourney")).with_columns(
+        identify_conference_tournament_expr(pred_24_26.columns, config=config),
+        (
+            (pl.col("home_id") == PURDUE_TEAM_ID)
+            | (pl.col("away_id") == PURDUE_TEAM_ID)
+            | (pl.col("home_conference_id") == BIG_TEN_CONFERENCE_ID)
+            | (pl.col("away_conference_id") == BIG_TEN_CONFERENCE_ID)
+        ).alias("_is_b10_or_pur"),
+        ((pl.col("pred_ap_seed_prob") >= 0.5) != (pl.col("home_win") == 1.0)).alias("_upset"),
+        ((pl.col("pred_sos_eff_prob") >= 0.5) != (pl.col("pred_ap_seed_prob") >= 0.5)).alias(
+            "_disagree"
+        ),
+        (pl.col("pred_sos_eff_prob") - pl.col("pred_ap_seed_prob")).abs().alias("_gap"),
+    )
+
+    notable_reg = (
+        non_mm.filter(
+            pl.col("_upset")
+            | pl.col("_disagree")
+            | (pl.col("home_id") == PURDUE_TEAM_ID)
+            | (pl.col("away_id") == PURDUE_TEAM_ID)
         )
+        .sort(
+            ["_upset", "_disagree", "is_conf_tourney", "_is_b10_or_pur", "_gap"],
+            descending=[True, True, True, True, True],
+        )
+        .head(max_reg_rows)
+    )
+    for row in notable_reg.iter_rows(named=True):
+        ctx = "conference_tournaments" if row["is_conf_tourney"] else "regular_season"
+        records.append(_row_to_dict(row, ctx))
+
     return records
 
 
@@ -1147,8 +1347,14 @@ def run_benchmark_pipeline(
     barttorvik_cache_dir: str | Path | None = "/tmp/barttorvik_cache",
     allow_barttorvik_network: bool = False,
 ) -> dict[str, Any]:
-    """Execute the full end-to-end walk-forward benchmark and return all 4 payloads."""
-    games = load_games(data_dir, config=league_config)
+    """Execute the full end-to-end walk-forward benchmark and return all 5 split contracts."""
+    raw_games = load_games(data_dir, config=league_config)
+    seeds_df = load_supplemental_seeds(data_dir)
+    games = (
+        apply_supplemental_seeds(raw_games, seeds_df, config=league_config)
+        if not seeds_df.is_empty()
+        else raw_games
+    )
     team_box = load_team_box(data_dir, config=league_config, games_df=games)
     game_box_all = load_game_box(data_dir, config=league_config, min_season=2006)
     athlete_history = compute_athlete_prior_history(game_box_all)
@@ -1160,23 +1366,45 @@ def run_benchmark_pipeline(
         game_box, team_box=team_box, athlete_history=athlete_history
     )
 
+    # Group A (4 Official Rankings) + Group B & C (16 Signals)
+    official_rankings = compute_official_rankings(
+        games,
+        team_box_df=team_box,
+        eff_df=efficiency,
+        seeds_df=seeds_df,
+        teams_df=teams_df,
+        league_config=league_config,
+    )
+    signals_df = compute_walkforward_signals(
+        games, team_box=team_box, efficiency=efficiency, roster=roster, config=league_config
+    )
+    team_signals_df = official_rankings.join(
+        signals_df, on=["season", "team_id", "game_date"], how="left"
+    )
+
     dataset = build_model_dataset(games, efficiency, roster, config=league_config)
 
-    # Walk-forward predictions for 2024–2026 (all games + AP + NCAA)
-    pred_24_26 = run_walkforward_predictions(dataset, eval_seasons=bench_config.eval_seasons)
-    # Walk-forward predictions for 2018–2026 (for long-horizon NCAA Tournament test)
-    pred_18_26 = run_walkforward_predictions(
-        dataset, eval_seasons=bench_config.tourney_eval_seasons
+    # Walk-forward predictions for 2024–2026 and 2018–2026
+    pred_24_26 = _attach_official_system_probs(
+        run_walkforward_predictions(dataset, eval_seasons=bench_config.eval_seasons),
+        official_rankings,
+    )
+    pred_18_26 = _attach_official_system_probs(
+        run_walkforward_predictions(dataset, eval_seasons=bench_config.tourney_eval_seasons),
+        official_rankings,
     )
 
     ap_reg_24_26 = pred_24_26.filter(pl.col("is_ap_ranked_game"))
     ncaa_24_26 = pred_24_26.filter(pl.col("is_ncaa_seeded_game"))
+    conf_tourney_24_26 = pred_24_26.filter(
+        identify_conference_tournament_expr(pred_24_26.columns, config=league_config)
+    )
     ranked_and_tourney_24_26 = pred_24_26.filter(
         pl.col("is_ap_ranked_game") | pl.col("is_ncaa_seeded_game")
     )
     ncaa_18_26 = pred_18_26.filter(pl.col("is_ncaa_tourney"))
 
-    # Paired bootstrap hypothesis tests (Hybrid Roster vs SOS Efficiency, SOS vs AP/Seed)
+    # Paired bootstrap hypothesis tests
     bootstrap_tests = {
         "sos_eff_vs_ap_seed_ranked_24_26": paired_bootstrap_delta(
             ranked_and_tourney_24_26["home_win"].to_numpy(),
@@ -1203,8 +1431,19 @@ def run_benchmark_pipeline(
 
     ingame_vs_pregame_test = compute_ingame_vs_pregame_star_test(ncaa_18_26, game_box)
 
+    # Blind-spot diagnostics across the 4 Official Rankings
+    from src.diagnostics import run_blind_spot_diagnostics
+
+    diag_df = attach_matchup_signal_diffs(ranked_and_tourney_24_26, signals_df)
+    blind_spot_diagnostics = run_blind_spot_diagnostics(diag_df, teams_df=teams_df)
+
     team_seasons_df = _build_team_season_snapshots(
-        games, efficiency, roster, teams_df, config=league_config
+        games,
+        efficiency,
+        roster,
+        teams_df,
+        team_signals_df=team_signals_df,
+        config=league_config,
     )
 
     bt_result = _load_barttorvik_reference(
@@ -1217,7 +1456,7 @@ def run_benchmark_pipeline(
     )
     bt_xwalk = bt_result.pop("crosswalk_df", None)
 
-    benchmark_summary = {
+    summary_and_diagnostics = {
         "eval_seasons": list(bench_config.eval_seasons),
         "tourney_eval_seasons": list(bench_config.tourney_eval_seasons),
         "cohorts": {
@@ -1226,6 +1465,9 @@ def run_benchmark_pipeline(
             ),
             "ap_top25_regular_season_24_26": _evaluate_cohort(
                 ap_reg_24_26, include_human_models=True
+            ),
+            "conference_tournaments_24_26": _evaluate_cohort(
+                conf_tourney_24_26, include_human_models=True
             ),
             "ncaa_tournament_24_26": _evaluate_cohort(ncaa_24_26, include_human_models=True),
             "all_games_24_26": _evaluate_cohort(pred_24_26, include_human_models=False),
@@ -1236,34 +1478,45 @@ def run_benchmark_pipeline(
             "ingame_vs_pregame_top1_share_ncaa_18_26": ingame_vs_pregame_test,
         },
         "barttorvik_reference": bt_result,
+        "blind_spot_diagnostics": blind_spot_diagnostics,
     }
 
     team_seasons_payload = {
         "eval_seasons": list(bench_config.eval_seasons),
         "all_seasons": sorted(team_seasons_df["season"].unique().to_list()),
+        "ingredient_order": list(INGREDIENT_ORDER),
         "teams": _build_all_team_seasons(team_seasons_df, bt_xwalk=bt_xwalk),
-    }
-
-    mispricing_matchups_payload = {
-        "eval_seasons": list(bench_config.eval_seasons),
-        "matchups": _build_mispricing_matchups(
-            ranked_and_tourney_24_26, max_rows=bench_config.max_matchup_rows
-        ),
     }
 
     purdue_spotlight_payload = _build_purdue_spotlight(team_seasons_df)
     ranking_lab_payload = build_ranking_lab_payload(
         pred_18_26,
         games,
-        reference_dataset=dataset,
+        team_signals_df=team_signals_df,
+        teams_df=teams_df,
         config=league_config,
         eval_seasons=bench_config.eval_seasons,
+        tourney_seasons=bench_config.tourney_eval_seasons,
     )
 
+    notable_games_list = _build_notable_games(
+        pred_18_26,
+        pred_24_26,
+        bracket_trees=ranking_lab_payload["bracket_trees"],
+        max_reg_rows=250,
+        config=league_config,
+    )
+    notable_games_payload = {
+        "eval_seasons": list(bench_config.eval_seasons),
+        "tourney_eval_seasons": list(bench_config.tourney_eval_seasons),
+        "n_games": len(notable_games_list),
+        "games": notable_games_list,
+    }
+
     return {
-        "benchmark_summary": benchmark_summary,
+        "summary_and_diagnostics": summary_and_diagnostics,
         "team_seasons": team_seasons_payload,
-        "mispricing_matchups": mispricing_matchups_payload,
+        "notable_games": notable_games_payload,
         "purdue_spotlight": purdue_spotlight_payload,
         "ranking_lab": ranking_lab_payload,
     }

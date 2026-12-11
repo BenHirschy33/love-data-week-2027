@@ -66,8 +66,58 @@ export interface PairedBootstrapTest {
   n_games: number;
 }
 
-export interface BenchmarkSummary {
+export interface ConferenceBiasEntry {
+  actual_win_rate: number;
+  bias: number;
+  conference_id: number;
+  conference_name: string;
+  expected_win_rate: number;
+  n_team_games: number;
+}
+
+export interface SignalAttributionEntry {
+  edge_ci_95: [number, number];
+  group: string;
+  key: string;
+  label: string;
+  mean_standardized_edge: number;
+  n_upsets: number;
+  pregame_catch_rate: number;
+}
+
+export interface SeedTierUpsetEntry {
+  n_games: number;
+  n_upsets: number;
+  tier: string;
+  upset_rate: number;
+}
+
+export type BlindSpotSystemKey = "ap_seed" | "net_wab" | "ncaa_rpi" | "elo";
+
+export interface BlindSpotSystem {
+  accuracy: number;
+  brier_score: number;
+  conference_bias: ConferenceBiasEntry[];
+  confidence_error: number;
+  ece: number;
+  hole_filling_weight_map: Record<string, number>;
+  label: string;
+  n_games: number;
+  n_upsets: number;
+  signal_attribution: SignalAttributionEntry[];
+  system_key: BlindSpotSystemKey;
+  upset_by_seed_tier: SeedTierUpsetEntry[];
+  upset_rate: number;
+}
+
+export interface BlindSpotDiagnostics {
+  signal_keys: string[];
+  systems: Record<BlindSpotSystemKey, BlindSpotSystem>;
+}
+
+export interface SummaryAndDiagnostics {
   barttorvik_reference: BartTorvikReference;
+  blind_spot_diagnostics: BlindSpotDiagnostics;
   cohorts: Record<string, CohortEvaluation>;
   eval_seasons: number[];
   hypothesis_tests: {
@@ -77,6 +127,9 @@ export interface BenchmarkSummary {
   tourney_eval_seasons: number[];
 }
 
+/** Compatibility alias for legacy components. */
+export type BenchmarkSummary = SummaryAndDiagnostics;
+
 export type ValuationLabel =
   | "undervalued"
   | "fairly_valued"
@@ -84,35 +137,75 @@ export type ValuationLabel =
   | "unranked";
 
 export type IngredientId =
+  // Group A: Official Rankings (4)
   | "ap_seed_prior"
+  | "net_wab"
+  | "ncaa_rpi"
+  | "elo_rating"
+  // Group B: On-Court Stats (6)
   | "win_pct"
   | "off_eff"
   | "def_eff"
+  | "efg_margin"
+  | "turnover_margin"
+  | "reb_ftr_edge"
+  // Group C: Context & Intangibles (10)
   | "sos"
+  | "road_neutral_win_pct"
+  | "clutch_win_pct"
+  | "march_pedigree"
+  | "momentum_last10"
   | "consistency"
   | "bench_depth"
-  | "star_power"
+  | "star_reliance"
   | "homegrown_returning"
   | "transfer_experience";
+
+export type IngredientGroup = "official" | "stats" | "intangibles";
 
 export type WeightMap = Record<IngredientId, number>;
 
 export interface IngredientMeta {
   key: IngredientId;
   label: string;
-  category: string;
+  group: IngredientGroup;
   description: string;
   direction: string;
   raw_col: string;
 }
 
+export type RankingContextId =
+  | "regular_season"
+  | "conference_tournaments"
+  | "march_madness";
+
+export type EvalGameContextCode = "rs" | "ct" | "mm";
+
 export interface RankingPresetMetrics {
-  n_games: number;
-  accuracy: number | null;
-  brier_score: number | null;
-  log_loss: number | null;
-  disagreement_rate: number | null;
-  disagreement_win_rate: number | null;
+  n_games?: number;
+  accuracy?: number | null;
+  brier_score?: number | null;
+  log_loss?: number | null;
+  disagreement_rate?: number | null;
+  disagreement_win_rate?: number | null;
+  mc_mean_espn_score?: number;
+  mean_champion_prob?: number;
+  mean_expected_espn_score?: number;
+  mean_modal_accuracy?: number;
+  mean_modal_espn_score?: number;
+  n_champions?: number;
+  n_sims?: number;
+  n_tournaments?: number;
+  round_accuracy?: Record<string, number>;
+  per_season?: Array<{
+    champion_prob: number;
+    exact_expected_espn_score: number;
+    modal_accuracy: number;
+    modal_espn_score: number;
+    n_games: number;
+    round_accuracy: Record<string, number>;
+    season: number;
+  }>;
 }
 
 export interface RankingPreset {
@@ -120,21 +213,70 @@ export interface RankingPreset {
   description: string;
   weights: WeightMap;
   metrics: RankingPresetMetrics;
+  ranked_subcohort?: RankingPresetMetrics;
+  walkforward_metrics?: RankingPresetMetrics;
 }
 
 export interface SoloBenchmark {
-  ranked_and_tourney: RankingPresetMetrics;
+  regular_season: RankingPresetMetrics;
+  regular_season_ranked: RankingPresetMetrics;
+  conference_tournaments: RankingPresetMetrics;
   march_madness: RankingPresetMetrics;
 }
 
 export interface EvalGameRow {
-  season: number;
-  is_tourney: boolean;
-  is_power_conf: boolean;
-  hca: number;
-  home_win: 0 | 1;
-  ap_seed_home_prob: number;
+  ap: number;
+  c: EvalGameContextCode;
   d: number[];
+  h: number;
+  p: number;
+  s: number;
+  y: 0 | 1;
+}
+
+export interface ConfTourneyBreakdownRow {
+  accuracy: number;
+  brier_score: number;
+  conference_id: number;
+  conference_name: string;
+  n_games: number;
+}
+
+export interface BracketTreeNode {
+  actual_winner_id: number;
+  depth: number;
+  game_date: string;
+  game_id: number;
+  left_child: number | null;
+  left_team_id: number | null;
+  node_id: number;
+  points: number;
+  right_child: number | null;
+  right_team_id: number | null;
+  round_label: string;
+}
+
+export interface BracketTreeTeam {
+  seed: number | null;
+  team_id: number;
+  team_name: string;
+  z: number[];
+}
+
+export interface BracketTree {
+  champion_team_id: number;
+  n_games: number;
+  nodes: BracketTreeNode[];
+  root_node_id: number;
+  season: number;
+  teams: Record<string, BracketTreeTeam>;
+}
+
+export interface BracketTreesContract {
+  n_tournaments: number;
+  seasons: number[];
+  total_games: number;
+  trees: Record<string, BracketTree>;
 }
 
 export interface RankingLabContract {
@@ -144,9 +286,11 @@ export interface RankingLabContract {
     hca_coef: number;
   };
   ingredients: IngredientMeta[];
-  presets: Record<string, RankingPreset>;
+  presets: Record<RankingContextId, Record<string, RankingPreset>>;
   solo_benchmarks: Record<IngredientId, SoloBenchmark>;
+  conf_tourney_breakdown: ConfTourneyBreakdownRow[];
   eval_games: EvalGameRow[];
+  bracket_trees: BracketTreesContract;
 }
 
 export interface TeamSeasonRecord {
@@ -155,23 +299,22 @@ export interface TeamSeasonRecord {
   adj_em: number;
   adj_em_rank: number;
   adj_o: number;
-  ap_rank: number | null;
-  avg_d1_experience: number | null;
+  ap_seed_rank: number | null;
   bench_points_share: number | null;
-  bt_adj_em_snapshot: number | null;
-  bt_rank_snapshot: number | null;
   conference: string | null;
+  elo_rank: number | null;
+  final_losses: number;
+  final_wins: number;
   human_rank_equiv: number | null;
-  ingredient_percentiles: Record<IngredientId, number>;
-  logo: string | null;
   losses: number;
-  made_ncaa_tournament?: boolean;
+  made_ncaa_tournament: boolean;
   mispricing_gap: number | null;
   ncaa_seed: number | null;
   net_eff_std: number | null;
-  newcomer_pts_share: number | null;
+  net_wab_rank: number | null;
+  pcts: number[];
   returning_pts_share: number | null;
-  scoring_hhi: number | null;
+  rpi_rank: number | null;
   season: number;
   sos: number;
   team_id: number;
@@ -182,23 +325,30 @@ export interface TeamSeasonRecord {
   win_pct: number | null;
   win_pct_rank: number | null;
   wins: number;
+  // Optional compatibility fields for existing Wave 2 components
+  ap_rank?: number | null;
+  logo?: string | null;
+  newcomer_pts_share?: number | null;
+  ingredient_percentiles?: Partial<Record<IngredientId, number>>;
   source?: "team_seasons" | "purdue_spotlight";
 }
 
 export interface TeamSeasonsContract {
-  all_seasons?: number[];
+  all_seasons: number[];
   eval_seasons: number[];
+  ingredient_order: IngredientId[];
   teams: TeamSeasonRecord[];
 }
 
-export interface MispricingMatchup {
-  ap_seed_correct: boolean;
+export interface NotableGame {
   ap_seed_home_prob: number;
   away_adj_em: number;
   away_rank_or_seed: number;
   away_score: number;
   away_team: string;
+  context: string;
   disagreement: boolean;
+  elo_home_prob: number;
   ensemble_home_prob: number;
   game_date: string;
   game_id: number;
@@ -208,17 +358,24 @@ export interface MispricingMatchup {
   home_team: string;
   hybrid_roster_home_prob: number;
   is_ncaa_tournament: boolean;
+  ncaa_rpi_home_prob: number;
+  net_wab_home_prob: number;
+  round_label: string;
   season: number;
-  sos_eff_correct: boolean;
   sos_eff_home_prob: number;
   upset: boolean;
-  winner: "home" | "away";
+  winner: "home" | "away" | string;
 }
 
-export interface MispricingMatchupsContract {
+export interface NotableGamesContract {
   eval_seasons: number[];
-  matchups: MispricingMatchup[];
+  games: NotableGame[];
+  n_games: number;
+  tourney_eval_seasons: number[];
 }
+
+/** Compatibility alias for legacy components. */
+export type MispricingMatchup = NotableGame;
 
 export interface BigTenTeamEntry {
   adj_d: number;
@@ -268,4 +425,6 @@ export interface PurdueSpotlightContract {
   conference_id: number;
   conference_name: string;
   seasons: PurdueSeasonEntry[];
+  team_id: number;
+  team_name: string;
 }

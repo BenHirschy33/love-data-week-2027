@@ -323,11 +323,28 @@ def test_export_and_verify_synthetic_e2e(tmp_path: Path, monkeypatch: pytest.Mon
         verify=True,
     )
     assert set(sizes.keys()) == {
-        "benchmark_summary.json",
+        "summary_and_diagnostics.json",
         "team_seasons.json",
-        "mispricing_matchups.json",
+        "notable_games.json",
         "purdue_spotlight.json",
         "ranking_lab.json",
     }
     verified = verify_exports(out_dir)
     assert verified == sizes
+
+    import json
+
+    lab = json.loads((out_dir / "ranking_lab.json").read_text(encoding="utf-8"))
+    assert len(lab["ingredients"]) == 20
+    assert set(lab["presets"].keys()) == {
+        "regular_season",
+        "conference_tournaments",
+        "march_madness",
+    }
+    assert "best_bracket_score" in lab["presets"]["march_madness"]
+    assert "champion_predictor" in lab["presets"]["march_madness"]
+
+    ts = json.loads((out_dir / "team_seasons.json").read_text(encoding="utf-8"))
+    assert len(ts["ingredient_order"]) == 20
+    assert all(len(t["pcts"]) == 20 for t in ts["teams"])
+    assert not any(t["team_name"] == f"Team {t['team_id']}" for t in ts["teams"])

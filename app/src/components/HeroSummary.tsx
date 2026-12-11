@@ -1,35 +1,33 @@
-import { benchmarkSummary, rankingLabData } from "../data/contracts";
+import { rankingLabData, summaryDiagnosticsData } from "../data/contracts";
 import { formatPct } from "../utils/analytics";
 
-interface HeroSummaryProps {
-  onJumpToPurdue: () => void;
-}
-
-export function HeroSummary({ onJumpToPurdue }: HeroSummaryProps) {
-  const allGames = benchmarkSummary.cohorts.all_games_24_26;
-  const rankedPreset = rankingLabData.presets.ranked_and_tourney.metrics;
-  const apSeedPreset = rankingLabData.presets.ap_seed_only.metrics;
+export function HeroSummary() {
+  const allGames = summaryDiagnosticsData.cohorts.all_games_24_26;
+  const rankedCohort =
+    summaryDiagnosticsData.cohorts.combined_ranked_and_tourney_24_26;
+  const optimalPreset = rankingLabData.presets.regular_season.overall_all_in.metrics;
+  const officialPreset = rankingLabData.presets.regular_season.official_only.metrics;
   const hyp =
-    benchmarkSummary.hypothesis_tests.ingame_vs_pregame_top1_share_ncaa_18_26;
+    summaryDiagnosticsData.hypothesis_tests.ingame_vs_pregame_top1_share_ncaa_18_26;
 
   const kpis = [
     {
       label: "Pre-Game Evaluation Games",
-      value: `${allGames.n_games.toLocaleString()} / ${rankedPreset.n_games.toLocaleString()}`,
+      value: `${allGames.n_games.toLocaleString()} / ${rankedCohort.n_games.toLocaleString()}`,
       detail:
         "All D1 games vs. AP-ranked & NCAA Tournament matchups (2024–2026)",
       accent: "border-t-[#0072B2]",
     },
     {
-      label: "ML Optimal vs. AP/Seed Accuracy",
-      value: `${formatPct(rankedPreset.accuracy ?? 0)} vs. ${formatPct(apSeedPreset.accuracy ?? 0)}`,
-      detail: `Ranked & Tourney cohort (n = ${rankedPreset.n_games.toLocaleString()}): strictly pre-game 10-ingredient recipe`,
+      label: "ML Optimal vs. Official Accuracy",
+      value: `${formatPct(optimalPreset.accuracy ?? 0)} vs. ${formatPct(officialPreset.accuracy ?? 0)}`,
+      detail: `Regular season eval (n = ${(optimalPreset.n_games ?? 0).toLocaleString()}): strictly pre-game 20-ingredient recipe`,
       accent: "border-t-[#009E73]",
     },
     {
       label: "Disagreement Win Rate",
-      value: formatPct(rankedPreset.disagreement_win_rate ?? 0),
-      detail: `When ML Optimal & AP/Seed pick different winners (${formatPct(rankedPreset.disagreement_rate ?? 0)} of ranked matchups)`,
+      value: formatPct(optimalPreset.disagreement_win_rate ?? 0),
+      detail: `When ML Optimal & AP/Seed pick different winners (${formatPct(optimalPreset.disagreement_rate ?? 0)} of matchups)`,
       accent: "border-t-[#D55E00]",
     },
     {
@@ -52,31 +50,10 @@ export function HeroSummary({ onJumpToPurdue }: HeroSummaryProps) {
               aria-label="Section navigation"
               className="flex flex-wrap gap-4 text-xs font-medium text-slate-600"
             >
-              <a href="#ranking-lab" className="hover:text-[#0072B2]">
-                Ranking Lab
-              </a>
-              <a href="#mispricing-explorer" className="hover:text-[#0072B2]">
-                Mispricing Explorer
-              </a>
-              <a href="#matchup-simulator" className="hover:text-[#0072B2]">
-                Matchup Simulator
-              </a>
               <a href="#methodology" className="hover:text-[#0072B2]">
                 Methodology
               </a>
             </nav>
-            <button
-              type="button"
-              data-testid="purdue-jump-button"
-              onClick={onJumpToPurdue}
-              className="inline-flex items-center gap-2 rounded-full border border-[#9D824A]/60 bg-[#FAF6EC] px-3 py-1.5 text-xs font-semibold text-slate-900 transition-colors hover:border-[#9D824A] hover:bg-[#F3EBDA]"
-            >
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 rounded-full bg-[#9D824A]"
-              />
-              Purdue &amp; Big Ten
-            </button>
           </div>
         </div>
 

@@ -200,8 +200,8 @@ def _compute_conference_bias(
 
     agg_df = (
         pl.DataFrame({"conference_id": conf_ids, "actual": actual, "expected": expected})
+        .with_columns(pl.col("conference_id").cast(pl.Int64, strict=False))
         .filter(pl.col("conference_id").is_not_null())
-        .with_columns(pl.col("conference_id").cast(pl.Int64))
         .group_by("conference_id")
         .agg(
             pl.len().cast(pl.Int64).alias("n_team_games"),

@@ -10,18 +10,24 @@ from typing import Any
 
 from src.benchmark import run_benchmark_pipeline
 
-MAX_TOTAL_BYTES = 5 * 1024 * 1024  # 5.0 MB budget
+MAX_TOTAL_BYTES = 3_500_000  # 3.5 MB budget
+
+LEGACY_CONTRACTS: tuple[str, ...] = (
+    "benchmark_summary.json",
+    "mispricing_matchups.json",
+)
 
 EXPECTED_CONTRACTS: dict[str, tuple[str, ...]] = {
-    "benchmark_summary.json": (
+    "summary_and_diagnostics.json": (
         "eval_seasons",
         "tourney_eval_seasons",
         "cohorts",
         "hypothesis_tests",
         "barttorvik_reference",
+        "blind_spot_diagnostics",
     ),
-    "team_seasons.json": ("eval_seasons", "teams"),
-    "mispricing_matchups.json": ("eval_seasons", "matchups"),
+    "team_seasons.json": ("eval_seasons", "all_seasons", "ingredient_order", "teams"),
+    "notable_games.json": ("eval_seasons", "tourney_eval_seasons", "n_games", "games"),
     "purdue_spotlight.json": (
         "team_id",
         "team_name",
@@ -35,7 +41,9 @@ EXPECTED_CONTRACTS: dict[str, tuple[str, ...]] = {
         "ingredients",
         "presets",
         "solo_benchmarks",
+        "conf_tourney_breakdown",
         "eval_games",
+        "bracket_trees",
     ),
 }
 
@@ -79,17 +87,17 @@ def verify_exports(output_dir: str | Path = "data/processed") -> dict[str, int]:
         if missing:
             raise ValueError(f"{filename} missing required keys: {missing}")
 
-        if filename == "benchmark_summary.json":
+        if filename == "summary_and_diagnostics.json":
             cohorts = data.get("cohorts", {})
             if (
                 not cohorts
                 or cohorts.get("combined_ranked_and_tourney_24_26", {}).get("n_games", 0) <= 0
             ):
-                raise ValueError("benchmark_summary.json has empty primary cohort")
+                raise ValueError("summary_and_diagnostics.json has empty primary cohort")
         elif filename == "team_seasons.json" and len(data.get("teams", [])) == 0:
             raise ValueError("team_seasons.json has 0 teams")
-        elif filename == "mispricing_matchups.json" and len(data.get("matchups", [])) == 0:
-            raise ValueError("mispricing_matchups.json has 0 matchups")
+        elif filename == "notable_games.json" and len(data.get("games", [])) == 0:
+            raise ValueError("notable_games.json has 0 games")
         elif filename == "purdue_spotlight.json" and len(data.get("seasons", [])) == 0:
             raise ValueError("purdue_spotlight.json has 0 seasons")
         elif filename == "ranking_lab.json" and len(data.get("eval_games", [])) == 0:
@@ -117,6 +125,11 @@ def export_all(
         allow_barttorvik_network=allow_barttorvik_network,
     )
     out_root = Path(output_dir)
+    for legacy_name in LEGACY_CONTRACTS:
+        legacy_path = out_root / legacy_name
+        if legacy_path.exists():
+            legacy_path.unlink()
+
     sizes: dict[str, int] = {}
     for key, payload in payloads.items():
         fpath = out_root / f"{key}.json"
