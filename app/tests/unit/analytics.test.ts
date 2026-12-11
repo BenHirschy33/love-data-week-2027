@@ -1,18 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildSimulatorTeamPoolFromContracts,
   loadNotableGames,
   loadPurdueSpotlight,
   loadTeamSeasons,
+  rankingLabData,
   summaryDiagnosticsData,
+  buildSimulatorTeamPoolFromContracts,
 } from "../../src/data/contracts";
 import {
+  applyBaselineToRankedPool,
+  classifyMispricing,
   computeBigTenSosRank,
   computePurdueFourFactorsSummary,
+  escapeHtml,
   filterMatchups,
   filterMispricingTeams,
+  getBaselineRank,
+  resolveCanonicalTeamName,
   simulateMatchup,
 } from "../../src/utils/analytics";
+import {
+  presetWeightsToPercent,
+  rankTeamsWithWeights,
+} from "../../src/utils/rankingEngine";
 
 describe("Processed JSON contracts", () => {
   it("loads all 4 committed JSON contracts with expected shapes", async () => {
@@ -62,9 +72,12 @@ describe("Mispricing filter logic", () => {
       search: "",
     });
     expect(ap2026.length).toBeGreaterThan(0);
+    expect(ap2026.length).toBeLessThanOrEqual(25);
     expect(
       ap2026.every(
-        (t) => t.season === 2026 && (t.ap_seed_rank ?? t.ap_rank) !== null
+        (t) =>
+          t.season === 2026 &&
+          (t.ap_seed_rank ?? t.ap_rank ?? 999) <= 25
       )
     ).toBe(true);
 
@@ -139,5 +152,70 @@ describe("Purdue Spotlight analytics", () => {
       "orb_off",
       "ftr_off",
     ]);
+  });
+
+  it("computes baseline ranks across all 5 comparison systems and classifies mispricing", async () => {
+    const teamSeasonsData = await loadTeamSeasons();
+    const purdue = teamSeasonsData.teams.find(
+      (t) => t.season === 2026 && t.team_name === "Purdue Boilermakers"
+    )!;
+    expect(getBaselineRank(purdue, "ap_seed", "all_d1", 99)).toBe(
+      purdue.ap_seed_rank
+    );
+    expect(getBaselineRank(purdue, "net_wab", "all_d1", 99)).toBe(
+      purdue.net_wab_rank
+    );
+    expect(getBaselineRank(purdue, "ncaa_rpi", "all_d1", 99)).toBe(
+      purdue.rpi_rank
+    );
+    expect(getBaselineRank(purdue, "elo", "all_d1", 99)).toBe(purdue.elo_rank);
+    expect(getBaselineRank(purdue, "win_pct", "all_d1", 99)).toBe(
+      purdue.win_pct_rank
+    );
+
+    expect(classifyMispricing(5)).toBe("undervalued");
+    expect(classifyMispricing(-5)).toBe("overvalued");
+    expect(classifyMispricing(0)).toBe("fairly_valued");
+  });
+
+  it("re-ranks pool baselines to 1..N_pool for ncaa_tournament and ap_top25", async () => {
+    const teamSeasonsData = await loadTeamSeasons();
+    const weights = presetWeightsToPercent(
+      rankingLabData.presets.regular_season.overall_all_in.weights
+    );
+    const teams2026 = teamSeasonsData.teams.filter((t) => t.season === 2026);
+
+    const tourneyRanked = rankTeamsWithWeights(
+      teams2026,
+      weights,
+      "ncaa_tournament"
+    );
+    const ncaaRpiPool = applyBaselineToRankedPool(
+      tourneyRanked,
+      "ncaa_rpi",
+      "ncaa_tournament"
+    );
+    expect(ncaaRpiPool).toHaveLength(tourneyRanked.length);
+    for (const entry of ncaaRpiPool) {
+      expect(entry.baselineRank).toBeGreaterThanOrEqual(1);
+      expect(entry.baselineRank).toBeLessThanOrEqual(tourneyRanked.length);
+    }
+
+    const apRanked = rankTeamsWithWeights(teams2026, weights, "ap_top25");
+    const winPctPool = applyBaselineToRankedPool(
+      apRanked,
+      "win_pct",
+      "ap_top25"
+    );
+    expect(winPctPool).toHaveLength(apRanked.length);
+    for (const entry of winPctPool) {
+      expect(entry.baselineRank).toBeGreaterThanOrEqual(1);
+      expect(entry.baselineRank).toBeLessThanOrEqual(apRanked.length);
+    }
+
+    expect(resolveCanonicalTeamName("Albany Great Danes")).toBe(
+      "UAlbany Great Danes"
+    );
+    expect(escapeHtml(`A&M <"1">`)).toBe("A&amp;M &lt;&quot;1&quot;&gt;");
   });
 });

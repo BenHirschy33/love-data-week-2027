@@ -2,16 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EChartsOption } from "echarts";
 import {
   loadNotableGames,
+  loadPurdueSpotlight,
   loadTeamSeasons,
   rankingLabData,
 } from "../data/contracts";
 import type {
   NotableGame,
+  PurdueSpotlightContract,
   TeamSeasonRecord,
   ValuationLabel,
   WeightMap,
 } from "../types/data";
-import { formatPct, formatSigned } from "../utils/analytics";
+import {
+  applyBaselineToRankedPool,
+  escapeHtml,
+  formatPct,
+  formatSigned,
+  resolveCanonicalTeamName,
+  type BaselineSystemId,
+} from "../utils/analytics";
 import {
   INGREDIENT_ORDER,
   presetWeightsToPercent,
@@ -25,6 +34,7 @@ import { PurdueSpotlight } from "./PurdueSpotlight";
 export interface MispricingExplorerProps {
   activeWeights?: WeightMap;
   purdueJumpSignal?: number;
+  onPurdueJumpHandled?: () => void;
 }
 
 const DEFAULT_WEIGHTS: WeightMap = presetWeightsToPercent(
@@ -38,21 +48,38 @@ const VALUATION_COLORS: Record<ValuationLabel, string> = {
   unranked: "#94A3B8",
 };
 
-const VALUATION_LABELS: Record<ValuationLabel, string> = {
-  undervalued: "Undervalued by Polls/Seeds",
-  fairly_valued: "Fairly Valued",
-  overvalued: "Overvalued by Polls/Seeds",
-  unranked: "Unranked",
-};
+function getValuationLabel(
+  valuation: ValuationLabel,
+  baselineShortLabel: string
+): string {
+  switch (valuation) {
+    case "undervalued":
+      return `Undervalued vs. ${baselineShortLabel}`;
+    case "overvalued":
+      return `Overvalued vs. ${baselineShortLabel}`;
+    case "fairly_valued":
+      return "Fairly Valued";
+    case "unranked":
+      return "Unranked";
+  }
+}
 
 function formatPctOrDash(value: number | null): string {
   return value !== null ? formatPct(value) : "—";
 }
 
 const POOL_OPTIONS: { id: RankingMode; label: string }[] = [
-  { id: "all_d1", label: "All D1" },
-  { id: "ap_top25", label: "AP Top-25" },
-  { id: "ncaa_tournament", label: "NCAA Tourney" },
+  { id: "all_d1", label: "All D1 Teams" },
+  { id: "ncaa_tournament", label: "NCAA Tournament Field" },
+  { id: "ap_top25", label: "AP Top 25" },
+];
+
+const BASELINE_OPTIONS: { id: BaselineSystemId; label: string; shortLabel: string }[] = [
+  { id: "ap_seed", label: "AP Poll / Seed", shortLabel: "AP / Seed" },
+  { id: "net_wab", label: "NET / WAB", shortLabel: "NET / WAB" },
+  { id: "ncaa_rpi", label: "NCAA RPI", shortLabel: "NCAA RPI" },
+  { id: "elo", label: "Elo", shortLabel: "Elo" },
+  { id: "win_pct", label: "Raw Win-Loss %", shortLabel: "Win-Loss %" },
 ];
 
 const INGREDIENT_LABELS = new Map(
@@ -71,19 +98,23 @@ function computeMedian(values: number[]): number {
 export function MispricingExplorer({
   activeWeights,
   purdueJumpSignal,
+  onPurdueJumpHandled,
 }: MispricingExplorerProps = {}) {
   const effectiveWeights = activeWeights ?? DEFAULT_WEIGHTS;
 
   const [teams, setTeams] = useState<TeamSeasonRecord[]>([]);
   const [notableGames, setNotableGames] = useState<NotableGame[]>([]);
+  const [purdueSpotlightData, setPurdueSpotlightData] =
+    useState<PurdueSpotlightContract | null>(null);
 
   useEffect(() => {
     let active = true;
-    Promise.all([loadTeamSeasons(), loadNotableGames()])
-      .then(([tsData, ngData]) => {
+    Promise.all([loadTeamSeasons(), loadNotableGames(), loadPurdueSpotlight()])
+      .then(([tsData, ngData, psData]) => {
         if (!active) return;
         setTeams(tsData.teams);
         setNotableGames(ngData.games);
+        setPurdueSpotlightData(psData);
       })
       .catch(() => {
         // Error handled gracefully by empty state
@@ -101,47 +132,60 @@ export function MispricingExplorer({
     return Array.from(set).sort((a, b) => b - a);
   }, [teams]);
 
-  const [season, setSeason] = useState<number>(2026);
+  const [season, setSeason] = useState<number | "all">(2026);
   const [pool, setPool] = useState<RankingMode>("all_d1");
   const [conference, setConference] = useState<string>("ALL");
+  const [baseline, setBaseline] = useState<BaselineSystemId>("ap_seed");
+  const [teamSearch, setTeamSearch] = useState<string>("");
   const [selectedTeamKey, setSelectedTeamKey] = useState<string | null>(null);
 
-  const jumpToPurdueAndBigTen = useCallback(() => {
+  const jumpToBigTen = useCallback(() => {
     setSeason(2026);
     setPool("all_d1");
     setConference("Big Ten");
+    setTeamSearch("");
+    setSelectedTeamKey(null);
+  }, []);
+
+  const jumpToPurdue = useCallback(() => {
+    setSeason(2026);
+    setPool("all_d1");
+    setConference("Big Ten");
+    setTeamSearch("");
     setSelectedTeamKey("2026-2509");
   }, []);
 
-  const prevJumpSignalRef = useRef<number | undefined>(purdueJumpSignal);
+  const prevJumpSignalRef = useRef<number>(0);
   useEffect(() => {
     if (
       purdueJumpSignal !== undefined &&
       purdueJumpSignal > 0 &&
       purdueJumpSignal !== prevJumpSignalRef.current
     ) {
-      jumpToPurdueAndBigTen();
+      jumpToPurdue();
+      onPurdueJumpHandled?.();
     }
-    prevJumpSignalRef.current = purdueJumpSignal;
-  }, [purdueJumpSignal, jumpToPurdueAndBigTen]);
+    prevJumpSignalRef.current = purdueJumpSignal ?? 0;
+  }, [purdueJumpSignal, jumpToPurdue, onPurdueJumpHandled]);
 
-  const handleSeasonChange = (nextSeason: number) => {
-    setSeason(nextSeason);
-    if (nextSeason < 2024 && pool !== "all_d1") {
-      setPool("all_d1");
-    }
+  const handleSeasonChange = (val: string) => {
+    setSeason(val === "all" ? "all" : Number(val));
   };
 
-  // Level 1: Teams in active Season, ranked dynamically by activeWeights + pool
+  // Level 1: Teams in active Season (or all seasons), ranked dynamically by activeWeights + pool + baseline
   const teamsInSeason = useMemo(
-    () => teams.filter((t) => t.season === season),
+    () => (season === "all" ? teams : teams.filter((t) => t.season === season)),
     [teams, season]
   );
 
-  const rankedPool: RankedTeamEntry[] = useMemo(
-    () => rankTeamsWithWeights(teamsInSeason, effectiveWeights, pool),
-    [teamsInSeason, effectiveWeights, pool]
-  );
+  const rankedPool: RankedTeamEntry[] = useMemo(() => {
+    const baseRanked = rankTeamsWithWeights(
+      teamsInSeason,
+      effectiveWeights,
+      pool
+    );
+    return applyBaselineToRankedPool(baseRanked, baseline, pool);
+  }, [teamsInSeason, effectiveWeights, pool, baseline]);
 
   // Level 2: Conferences present in the active Season + Pool
   const conferences = useMemo(() => {
@@ -157,14 +201,24 @@ export function MispricingExplorer({
     [conferences, conference]
   );
 
-  // Level 3: Eligible teams matching Season + Pool + Conference, sorted by customRank
+  // Level 3: Eligible teams matching Season + Pool + Conference + Search, sorted by customRank
   const eligibleTeams: RankedTeamEntry[] = useMemo(() => {
-    const list =
-      activeConference === "ALL"
-        ? rankedPool
-        : rankedPool.filter((e) => e.team.conference === activeConference);
-    return [...list].sort((a, b) => a.customRank - b.customRank);
-  }, [rankedPool, activeConference]);
+    const q = teamSearch.trim().toLowerCase();
+    const list = rankedPool.filter((e) => {
+      if (activeConference !== "ALL" && e.team.conference !== activeConference) {
+        return false;
+      }
+      if (
+        q.length > 0 &&
+        !e.team.team_name.toLowerCase().includes(q) &&
+        !(e.team.abbreviation ?? "").toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return [...list].sort((a, b) => a.customRank - b.customRank || b.team.season - a.team.season);
+  }, [rankedPool, activeConference, teamSearch]);
 
   const selectedEntry: RankedTeamEntry | null = useMemo(() => {
     if (selectedTeamKey) {
@@ -242,28 +296,36 @@ export function MispricingExplorer({
     return notableGames.filter(
       (m) =>
         m.season === t.season &&
-        (m.home_team === t.team_name || m.away_team === t.team_name)
+        (resolveCanonicalTeamName(m.home_team) === t.team_name ||
+          resolveCanonicalTeamName(m.away_team) === t.team_name)
     );
   }, [selectedEntry, notableGames]);
 
   const filteredMatchups = useMemo(() => {
     const eligibleNames = new Set(eligibleTeams.map((e) => e.team.team_name));
+    const requireEligibleMatch =
+      pool !== "all_d1" ||
+      activeConference !== "ALL" ||
+      teamSearch.trim().length > 0;
     return notableGames
       .filter((m) => {
-        if (m.season !== season) return false;
+        if (season !== "all" && m.season !== season) return false;
         if (pool === "ncaa_tournament" && !m.is_ncaa_tournament) return false;
         if (pool === "ap_top25" && m.is_ncaa_tournament) return false;
         if (
-          activeConference !== "ALL" &&
-          !eligibleNames.has(m.home_team) &&
-          !eligibleNames.has(m.away_team)
+          requireEligibleMatch &&
+          !eligibleNames.has(resolveCanonicalTeamName(m.home_team)) &&
+          !eligibleNames.has(resolveCanonicalTeamName(m.away_team))
         ) {
           return false;
         }
         return true;
       })
       .slice(0, 12);
-  }, [season, pool, activeConference, eligibleTeams, notableGames]);
+  }, [season, pool, activeConference, teamSearch, eligibleTeams, notableGames]);
+
+  const activeBaselineShort =
+    BASELINE_OPTIONS.find((b) => b.id === baseline)?.shortLabel ?? baseline;
 
   const scatterOption: EChartsOption = useMemo(() => {
     const seriesByValuation: ValuationLabel[] = [
@@ -274,7 +336,7 @@ export function MispricingExplorer({
     ];
 
     const baseSeries = seriesByValuation.map((val) => ({
-      name: VALUATION_LABELS[val],
+      name: getValuationLabel(val, activeBaselineShort),
       type: "scatter" as const,
       symbolSize: pool === "all_d1" && activeConference === "ALL" ? 7 : 11,
       itemStyle: {
@@ -333,8 +395,8 @@ export function MispricingExplorer({
           if (!e) return "";
           const t = e.team;
           return [
-            `<strong>${t.team_name} (${t.season})</strong>`,
-            `Conference: ${t.conference ?? "Unlisted"} (${t.wins}-${t.losses})`,
+            `<strong>${escapeHtml(t.team_name)} (${t.season})</strong>`,
+            `Conference: ${escapeHtml(t.conference ?? "Unlisted")} (${t.wins}-${t.losses})`,
             `Custom Rank: #${e.customRank} (Score ${e.compositeScore.toFixed(1)})`,
             `Baseline Rank: #${e.baselineRank}`,
             `Mispricing Gap: ${formatSigned(e.mispricingGap, 0)} spots`,
@@ -370,7 +432,7 @@ export function MispricingExplorer({
       },
       series: [...baseSeries, ...highlightSeries],
     };
-  }, [eligibleTeams, selectedEntry, pool, activeConference]);
+  }, [eligibleTeams, selectedEntry, pool, activeConference, activeBaselineShort]);
 
   const handleScatterClick = (params: unknown) => {
     const p = params as { data?: { entry?: RankedTeamEntry } };
@@ -390,155 +452,192 @@ export function MispricingExplorer({
       data-testid="mispricing-explorer-section"
       className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
     >
-      {/* Header + Purdue & Big Ten Quick-Fill */}
+      {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900">
-            2. All-D1 Conference-to-Team Mispricing Explorer
+          <p className="text-xs font-bold uppercase tracking-widest text-[#C28E0E]">
+            Tab 3 · National → Conference → Team Drill-Down
+          </p>
+          <h2 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
+            All-D1 Conference-to-Team Mispricing Explorer
           </h2>
           <p className="mt-1 text-sm text-slate-600">
             Drill down from Season &amp; Pool to Conference and Eligible Team.
-            Custom ranks update live from your Section 1 slider weights. Sample
-            shown:{" "}
+            Custom ranks update live from your Lab weights. Sample shown:{" "}
             <span
               data-testid="explorer-sample-count"
               className="font-semibold text-slate-900 tabular-nums"
             >
               n = {eligibleTeams.length}
             </span>{" "}
-            teams.
+            teams{purdueSpotlightData ? ` · ${purdueSpotlightData.seasons.length}-season Big Ten benchmark ready` : ""}.
           </p>
         </div>
 
-        <button
-          type="button"
-          data-testid="purdue-quick-fill"
-          onClick={jumpToPurdueAndBigTen}
-          className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[#9D824A] bg-[#18181B] px-4 py-2 text-xs font-semibold text-[#CFB991] shadow-xs transition hover:bg-[#27272A]"
-        >
-          <span
-            aria-hidden="true"
-            className="inline-block h-2 w-2 rounded-full bg-[#CFB991]"
-          />
-          Purdue &amp; Big Ten
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="big-ten-quick-fill"
+            onClick={jumpToBigTen}
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[#0072B2] bg-sky-50 px-3.5 py-2 text-xs font-semibold text-[#0072B2] shadow-xs transition hover:bg-sky-100"
+          >
+            Big Ten
+          </button>
+          <button
+            type="button"
+            data-testid="purdue-quick-fill"
+            onClick={jumpToPurdue}
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[#9D824A] bg-[#18181B] px-3.5 py-2 text-xs font-semibold text-[#CFB991] shadow-xs transition hover:bg-[#27272A]"
+          >
+            <span
+              aria-hidden="true"
+              className="inline-block h-2 w-2 rounded-full bg-[#CFB991]"
+            />
+            Purdue
+          </button>
+        </div>
       </div>
 
-      {/* Top-Down Drill-Down Controls: Level 1 -> Level 2 -> Level 3 */}
-      <div className="mt-5 grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Level 1A: Season */}
-        <div>
-          <label
-            htmlFor="explorer-season"
-            className="block text-xs font-semibold text-slate-600 uppercase"
-          >
-            1. Season (2017–2026)
-          </label>
-          <select
-            id="explorer-season"
-            value={String(season)}
-            onChange={(e) => handleSeasonChange(Number(e.target.value))}
-            className="mt-1 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-2 text-sm text-slate-900"
-          >
-            {availableSeasons.map((yr) => (
-              <option key={yr} value={String(yr)}>
-                {yr}
-              </option>
-            ))}
-          </select>
-        </div>
+      {/* Top-Down Drill-Down Controls: Level 1 -> Level 2 -> Level 3 + Compare Against */}
+      <div className="mt-5 space-y-3 rounded-lg border border-slate-200 bg-white p-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Level 1A: Season */}
+          <div>
+            <label
+              htmlFor="explorer-season"
+              className="block text-xs font-semibold text-slate-600 uppercase"
+            >
+              1. Season (2017–2026)
+            </label>
+            <select
+              id="explorer-season"
+              value={String(season)}
+              onChange={(e) => handleSeasonChange(e.target.value)}
+              className="mt-1 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-2 text-sm text-slate-900"
+            >
+              <option value="all">All Seasons (2017–2026)</option>
+              {availableSeasons.map((yr) => (
+                <option key={yr} value={String(yr)}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        {/* Level 1B: Pool */}
-        <div>
-          <span className="block text-xs font-semibold text-slate-600 uppercase">
-            1. Team Pool
-          </span>
-          <div className="mt-1 grid grid-cols-3 gap-1 rounded-md border border-slate-300 bg-[#FAFAF7] p-1">
-            {POOL_OPTIONS.map((opt) => {
-              const disabled = season < 2024 && opt.id !== "all_d1";
-              return (
+          {/* Level 1B: Pool */}
+          <div>
+            <span className="block text-xs font-semibold text-slate-600 uppercase">
+              1. Team Pool
+            </span>
+            <div className="mt-1 grid grid-cols-3 gap-1 rounded-md border border-slate-300 bg-[#FAFAF7] p-1">
+              {POOL_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
-                  disabled={disabled}
-                  title={
-                    disabled
-                      ? "AP Top-25 and NCAA Seed priors are available for 2024–2026"
-                      : undefined
-                  }
                   onClick={() => setPool(opt.id)}
-                  className={`rounded px-2 py-1.5 text-xs font-semibold transition ${
+                  className={`rounded px-2 py-1.5 text-[11px] font-semibold transition ${
                     pool === opt.id
                       ? "bg-[#0072B2] text-white"
-                      : disabled
-                        ? "cursor-not-allowed text-slate-400"
-                        : "text-slate-700 hover:bg-slate-200"
+                      : "text-slate-700 hover:bg-slate-200"
                   }`}
                 >
                   {opt.label}
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
-          {season < 2024 && (
-            <p className="mt-1 text-[11px] text-slate-500">
-              2017–2023 seasons use All D1 pool.
-            </p>
-          )}
+
+          {/* Level 2: Conference */}
+          <div>
+            <label
+              htmlFor="explorer-conference"
+              className="block text-xs font-semibold text-slate-600 uppercase"
+            >
+              2. Conference
+            </label>
+            <select
+              id="explorer-conference"
+              value={activeConference}
+              onChange={(e) => setConference(e.target.value)}
+              className="mt-1 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-2 text-sm text-slate-900"
+            >
+              {conferences.map((conf) => (
+                <option key={conf} value={conf}>
+                  {conf === "ALL" ? "All Conferences" : conf}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Level 3: Searchable Eligible Team Selector */}
+          <div>
+            <label
+              htmlFor="explorer-team"
+              className="block text-xs font-semibold text-slate-600 uppercase"
+            >
+              3. Eligible Team ({eligibleTeams.length})
+            </label>
+            <input
+              id="explorer-team-search"
+              type="search"
+              value={teamSearch}
+              onChange={(e) => setTeamSearch(e.target.value)}
+              placeholder="Search team name..."
+              aria-label="Search eligible team"
+              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400"
+            />
+            <select
+              id="explorer-team"
+              value={selectedOptionValue}
+              onChange={(e) => setSelectedTeamKey(e.target.value)}
+              disabled={eligibleTeams.length === 0}
+              className="mt-1.5 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-1.5 text-sm text-slate-900"
+            >
+              {eligibleTeams.length === 0 ? (
+                <option value="">No eligible teams</option>
+              ) : (
+                eligibleTeams.map((entry) => {
+                  const key = `${entry.team.season}-${entry.team.team_id}`;
+                  return (
+                    <option key={key} value={key}>
+                      {season === "all" ? `(${entry.team.season}) ` : ""}
+                      {entry.team.team_name} ({entry.team.wins}-{entry.team.losses}
+                      ) — Custom #{entry.customRank} vs. Baseline #
+                      {entry.baselineRank}
+                    </option>
+                  );
+                })
+              )}
+            </select>
+          </div>
         </div>
 
-        {/* Level 2: Conference */}
-        <div>
-          <label
-            htmlFor="explorer-conference"
-            className="block text-xs font-semibold text-slate-600 uppercase"
+        {/* Compare Against Baseline Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+          <span className="text-xs font-semibold text-slate-600 uppercase">
+            Compare Against Baseline:
+          </span>
+          <div
+            role="group"
+            aria-label="Compare Against Baseline"
+            className="flex flex-wrap gap-1.5"
           >
-            2. Conference
-          </label>
-          <select
-            id="explorer-conference"
-            value={activeConference}
-            onChange={(e) => setConference(e.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-2 text-sm text-slate-900"
-          >
-            {conferences.map((conf) => (
-              <option key={conf} value={conf}>
-                {conf === "ALL" ? "All Conferences" : conf}
-              </option>
+            {BASELINE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setBaseline(opt.id)}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                  baseline === opt.id
+                    ? "bg-[#0F172A] text-white"
+                    : "border border-slate-200 bg-[#FAFAF7] text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                <span className="hidden sm:inline">{opt.label}</span>
+                <span className="sm:hidden">{opt.shortLabel}</span>
+              </button>
             ))}
-          </select>
-        </div>
-
-        {/* Level 3: Eligible Team Dropdown */}
-        <div>
-          <label
-            htmlFor="explorer-team"
-            className="block text-xs font-semibold text-slate-600 uppercase"
-          >
-            3. Eligible Team ({eligibleTeams.length})
-          </label>
-          <select
-            id="explorer-team"
-            value={selectedOptionValue}
-            onChange={(e) => setSelectedTeamKey(e.target.value)}
-            disabled={eligibleTeams.length === 0}
-            className="mt-1 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-2 text-sm text-slate-900"
-          >
-            {eligibleTeams.length === 0 ? (
-              <option value="">No eligible teams</option>
-            ) : (
-              eligibleTeams.map((entry) => {
-                const key = `${entry.team.season}-${entry.team.team_id}`;
-                return (
-                  <option key={key} value={key}>
-                    {entry.team.team_name} ({entry.team.wins}-{entry.team.losses}
-                    ) — Custom #{entry.customRank} vs. Baseline #
-                    {entry.baselineRank}
-                  </option>
-                );
-              })
-            )}
-          </select>
+          </div>
         </div>
       </div>
 
@@ -550,7 +649,8 @@ export function MispricingExplorer({
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
             <h3 className="text-sm font-bold text-slate-900">
-              {conferenceSummary.conference} Mispricing Summary ({season})
+              {conferenceSummary.conference} Mispricing Summary (
+              {season === "all" ? "2017–2026" : season})
             </h3>
             <span className="text-xs text-slate-600 tabular-nums">
               {conferenceSummary.nTeams} teams in pool ·{" "}
@@ -595,7 +695,7 @@ export function MispricingExplorer({
         </div>
       )}
 
-      {/* Main Chart + Team Mispricing & 10-Ingredient Profile */}
+      {/* Main Chart + Team Mispricing & 20-Ingredient Profile */}
       <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="rounded-lg border border-slate-200 bg-white p-4 lg:col-span-2">
           <div className="mb-2 flex items-center justify-between">
@@ -603,7 +703,7 @@ export function MispricingExplorer({
               Baseline Expectation vs. Pre-Game SOS Efficiency
             </h3>
             <span className="text-xs text-slate-500">
-              Click any point to inspect roster &amp; 10-ingredient profile
+              Click any point to inspect roster &amp; 20-ingredient profile
             </span>
           </div>
           <EChart
@@ -614,13 +714,13 @@ export function MispricingExplorer({
           />
         </div>
 
-        {/* Team Mispricing & 10-Ingredient Profile */}
+        {/* Team Mispricing & 20-Ingredient Profile */}
         <div
           data-testid="team-mispricing-profile"
           className="rounded-lg border border-slate-200 bg-white p-4"
         >
           <h3 className="text-sm font-semibold text-slate-800">
-            Team Mispricing &amp; 10-Ingredient Profile
+            Team Mispricing &amp; 20-Ingredient Profile
           </h3>
           {selectedEntry ? (
             <div className="mt-3 space-y-3">
@@ -718,12 +818,12 @@ export function MispricingExplorer({
                 </dl>
               </div>
 
-              {/* 10-Ingredient Percentiles */}
+              {/* 20-Ingredient Percentiles */}
               <div>
                 <p className="text-xs font-semibold text-slate-700 uppercase">
-                  10-Ingredient Percentiles (0–100)
+                  20-Ingredient Percentiles (0–100)
                 </p>
-                <div className="mt-1.5 space-y-1.5">
+                <div className="mt-1.5 max-h-60 space-y-1.5 overflow-y-auto pr-1">
                   {INGREDIENT_ORDER.map((id) => {
                     const pct =
                       selectedEntry.team.ingredient_percentiles?.[id] ?? 50;
@@ -790,6 +890,94 @@ export function MispricingExplorer({
         </div>
       </div>
 
+      {/* Mispricing Table (Top 12 by Custom Rank in current filter) */}
+      <div className="mt-5 rounded-lg border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-800">
+            Mispricing Breakdown vs.{" "}
+            {BASELINE_OPTIONS.find((b) => b.id === baseline)?.label ?? baseline}
+          </h3>
+          <span className="text-xs text-slate-500">
+            Showing top {Math.min(12, eligibleTeams.length)} of{" "}
+            {eligibleTeams.length} teams · Click a row to inspect
+          </span>
+        </div>
+        <div className="mt-3 overflow-x-auto">
+          <table
+            data-testid="explorer-mispricing-table"
+            className="w-full min-w-[600px] text-left text-xs"
+          >
+            <thead>
+              <tr className="border-b border-slate-200 text-slate-500 uppercase">
+                <th className="py-2 pr-3 font-semibold">Team</th>
+                <th className="py-2 pr-3 font-semibold">Conf</th>
+                <th className="py-2 pr-3 font-semibold tabular-nums">Custom #</th>
+                <th className="py-2 pr-3 font-semibold tabular-nums">
+                  Baseline #
+                </th>
+                <th className="py-2 pr-3 font-semibold tabular-nums">
+                  Mispricing Gap
+                </th>
+                <th className="py-2 font-semibold">Valuation</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {eligibleTeams.slice(0, 12).map((entry) => {
+                const key = `${entry.team.season}-${entry.team.team_id}`;
+                const isSelected = key === selectedOptionValue;
+                return (
+                  <tr
+                    key={key}
+                    onClick={() => setSelectedTeamKey(key)}
+                    className={`cursor-pointer ${
+                      isSelected ? "bg-amber-50/70" : "hover:bg-[#FAFAF7]"
+                    }`}
+                  >
+                    <td className="py-2 pr-3 font-medium text-slate-900">
+                      {season === "all" ? `(${entry.team.season}) ` : ""}
+                      {entry.team.team_name} ({entry.team.wins}-
+                      {entry.team.losses})
+                    </td>
+                    <td className="py-2 pr-3 text-slate-600">
+                      {entry.team.conference ?? "—"}
+                    </td>
+                    <td className="py-2 pr-3 font-semibold text-slate-900 tabular-nums">
+                      #{entry.customRank}
+                    </td>
+                    <td className="py-2 pr-3 text-slate-700 tabular-nums">
+                      #{entry.baselineRank}
+                    </td>
+                    <td className="py-2 pr-3 font-semibold tabular-nums">
+                      <span
+                        className={
+                          entry.mispricingGap >= 5
+                            ? "text-[#009E73]"
+                            : entry.mispricingGap <= -5
+                              ? "text-[#D55E00]"
+                              : "text-slate-700"
+                        }
+                      >
+                        {formatSigned(entry.mispricingGap, 0)}
+                      </span>
+                    </td>
+                    <td className="py-2">
+                      <span
+                        className="inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
+                        style={{
+                          backgroundColor: VALUATION_COLORS[entry.valuation],
+                        }}
+                      >
+                        {entry.valuation.replace("_", " ")}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       {/* Inline 10-Season Purdue & Big Ten Spotlight when Big Ten / Purdue is selected */}
       {showPurdueSpotlight && <PurdueSpotlight embedded />}
 
@@ -837,11 +1025,13 @@ export function MispricingExplorer({
                   <tr
                     key={m.game_id}
                     onClick={() => {
+                      const homeCanonical = resolveCanonicalTeamName(m.home_team);
+                      const awayCanonical = resolveCanonicalTeamName(m.away_team);
                       const match = eligibleTeams.find(
                         (e) =>
                           e.team.season === m.season &&
-                          (e.team.team_name === m.home_team ||
-                            e.team.team_name === m.away_team)
+                          (e.team.team_name === homeCanonical ||
+                            e.team.team_name === awayCanonical)
                       );
                       if (match) {
                         setSelectedTeamKey(

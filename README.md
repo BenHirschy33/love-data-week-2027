@@ -1,17 +1,23 @@
 # Love Data Week 2027 — Boiler Up, Hammer Data Challenge
 
-Purdue University **Boiler Up, Hammer Data Challenge** (Love Data Week 2027) project exploring the official NCAA Women's Basketball dataset (`v0.2.0`).
+Purdue University **Boiler Up, Hammer Data Challenge** (Love Data Week 2027) project exploring the official NCAA Women's Basketball dataset (`v1.0.0`).
 
 - **Submission Deadline:** December 11, 2026 (11:59 PM)
 - **Purdue Showcase:** January 22, 2027
 - **BTAA Data Viz Championship:** February 8–12, 2027
 
-## Highlights (`v0.2.0`)
+## Highlights (`v1.0.0`)
 
-- **10-Ingredient Ranking Lab:** Interactive 100%-budget simplex recipe builder with domain presets (`Ranked & Tourney Optimal`, `Overall D1`, `March Madness Optimal`, `Power 4`, `Mid-Major`) and `Solo 100%` factor benchmarks.
-- **All-362-Teams Mispricing Explorer:** Live rank-shift comparison against AP/Seed priors, conference mispricing summaries, and an inline 10-year **Purdue & Big Ten** trajectory spotlight (`2017–2026`).
-- **4-System Matchup Simulator:** Head-to-head pre-game win probability across 4 ranking systems with a 10-ingredient attribution breakdown.
-- **Homegrown vs. Transfer Portal History:** Strictly pre-game `2006–2026` `athlete_id` tracking separating returning continuity from incoming transfer experience.
+- **Tab 1 — Takeaways & Official Ranking Blind Spots:** Empirical audit of 4 official ranking systems (`AP/Seed`, `NET/WAB`, `NCAA RPI`, `Elo`) across 2,253 ranked & tournament games (2024–2026), conference pricing bias charts, the Star-Reliance pre-game vs. in-game illusion (`r = -0.22 -> -0.02`), and one-click hole-filling recipes.
+- **Tab 2 — 20-Signal Ranking & Bracket Lab:** Interactive 100%-budget simplex recipe builder across Group A (4 Official Rankings), Group B (6 On-Court Stats), and Group C (10 Context & Intangibles) with context switching (`Regular Season`, `Conference Tournaments`, `March Madness`), exact & Monte Carlo (10,000-sim) ESPN bracket scoring, and custom recipe JSON export.
+- **Tab 3 — National -> Conference -> Team Mispricing Explorer:** Seamless drill-down across 3,519 team-seasons (`2017–2026`), 5 baseline toggles (`AP/Seed`, `NET/WAB`, `NCAA RPI`, `Elo`, `Raw Win-Loss %`), searchable team selector, and an inline 10-year **Purdue & Big Ten** trajectory spotlight.
+- **Tab 4 — Historical & What-If Matchup Simulator:** Filterable notable games selector (`All Notable`, `Biggest Upsets`, `March Madness`, `Big Ten & Purdue Games`) with actual final scores, pre-game pick accuracy across all 4 official systems + your active recipe, and a grouped 20-signal attribution table.
+
+## 3-Repo Lineage
+
+1. **`BenHirschy33/mm-bracket-flow` (March 2026 Prototype):** Initial March Madness bracket-flow visualization concept.
+2. **`BenHirschy33/love-data-week-2027` (`v1.0.0`):** Strictly pre-game, zero-leakage SportsDataverse (`wehoop`) analytics engine and 4-tab interactive dashboard built for Purdue Love Data Week 2027 & the BTAA Data Viz Championship.
+3. **`Hoops Engine` (Post-Competition Roadmap):** Portable `wehoop` (NCAAW) + `hoopR` (NCAAM) multi-season forecasting and bracket optimization engine.
 
 ## Directory Structure
 

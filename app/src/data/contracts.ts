@@ -30,13 +30,27 @@ function hydrateTeamSeasonRecord(
   for (let i = 0; i < order.length; i += 1) {
     pctMap[order[i]] = team.pcts?.[i] ?? 50;
   }
+  const apSeedRank = team.ap_seed_rank ?? null;
   return {
     ...team,
-    ap_rank: team.ap_seed_rank,
+    ap_seed_rank: apSeedRank,
+    ap_rank: apSeedRank,
+    ncaa_seed: team.ncaa_seed ?? null,
+    net_wab_rank: team.net_wab_rank ?? null,
+    rpi_rank: team.rpi_rank ?? null,
+    elo_rank: team.elo_rank ?? null,
+    win_pct_rank: team.win_pct_rank ?? null,
+    bench_points_share: team.bench_points_share ?? null,
+    net_eff_std: team.net_eff_std ?? null,
+    returning_pts_share: team.returning_pts_share ?? null,
+    transfer_pts_share: team.transfer_pts_share ?? null,
+    top1_scoring_share: team.top1_scoring_share ?? null,
     ingredient_percentiles: pctMap,
     source: "team_seasons",
   };
 }
+
+const GHOST_TEAM_RE = /^Team\s+\d+$/i;
 
 /**
  * Lazy-loads `team_seasons.json` via dynamic Vite import and caches the result.
@@ -48,9 +62,9 @@ export function loadTeamSeasons(): Promise<TeamSeasonsContract> {
         const raw = (mod.default ?? mod) as unknown as TeamSeasonsContract;
         return {
           ...raw,
-          teams: raw.teams.map((t) =>
-            hydrateTeamSeasonRecord(t, raw.ingredient_order)
-          ),
+          teams: raw.teams
+            .filter((t) => !GHOST_TEAM_RE.test(t.team_name.trim()))
+            .map((t) => hydrateTeamSeasonRecord(t, raw.ingredient_order)),
         };
       })
       .catch((err) => {

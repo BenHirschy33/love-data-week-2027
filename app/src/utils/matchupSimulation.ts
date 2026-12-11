@@ -1,10 +1,18 @@
 import type {
+  IngredientGroup,
   IngredientId,
+  NotableGame,
   TeamSeasonRecord,
   WeightMap,
 } from "../types/data";
-import { formatPct, formatSigned, type CourtSetting } from "./analytics";
 import {
+  formatPct,
+  formatSigned,
+  resolveCanonicalTeamName,
+  type CourtSetting,
+} from "./analytics";
+import {
+  GROUP_INGREDIENT_IDS,
   INGREDIENT_ORDER,
   createZeroWeightMap,
   presetWeightsToPercent,
@@ -21,6 +29,7 @@ export interface SystemWinProb {
 
 export interface IngredientAttributionRow {
   id: IngredientId;
+  group: IngredientGroup;
   label: string;
   teamAValue: string;
   teamBValue: string;
@@ -45,7 +54,7 @@ export function normalizeWeightsToPct(weights: WeightMap): WeightMap {
 
 /**
  * Computes a calibrated pre-game win probability for Team A vs. Team B
- * using their 10 `ingredient_percentiles`, a `WeightMap`, and court location.
+ * using their 20 `ingredient_percentiles`, a `WeightMap`, and court location.
  */
 export function computeWeightedWinProbability(
   teamA: TeamSeasonRecord,
@@ -99,10 +108,10 @@ export function computeFourSystemProbabilities(
   const apA = teamA.ap_seed_rank ?? teamA.ap_rank ?? null;
   const apB = teamB.ap_seed_rank ?? teamB.ap_rank ?? null;
   const hasApOrSeed =
-    apA !== null ||
-    apB !== null ||
-    teamA.ncaa_seed !== null ||
-    teamB.ncaa_seed !== null;
+    apA != null ||
+    apB != null ||
+    teamA.ncaa_seed != null ||
+    teamB.ncaa_seed != null;
 
   const humanPriorWeights = createZeroWeightMap({
     ap_seed_prior: hasApOrSeed ? 70 : 0,
@@ -118,7 +127,7 @@ export function computeFourSystemProbabilities(
     {
       id: "active_recipe",
       label: "Your Active 100% Recipe",
-      subtitle: "Custom 10-factor weights + HCA",
+      subtitle: "Custom 20-signal weights + HCA",
       weights: activeWeights,
     },
     {
@@ -194,8 +203,8 @@ const ATTRIBUTION_LABELS: Record<IngredientId, string> = {
 function formatApOrSeed(team: TeamSeasonRecord): string {
   const parts: string[] = [];
   const apRank = team.ap_seed_rank ?? team.ap_rank ?? null;
-  if (apRank !== null) parts.push(`AP #${apRank}`);
-  if (team.ncaa_seed !== null) parts.push(`Seed #${team.ncaa_seed}`);
+  if (apRank != null) parts.push(`AP #${apRank}`);
+  if (team.ncaa_seed != null) parts.push(`Seed #${team.ncaa_seed}`);
   return parts.length > 0 ? parts.join(" · ") : "Unranked";
 }
 
@@ -243,9 +252,105 @@ function formatIngredientRawValue(
   }
 }
 
+function getIngredientGroup(id: IngredientId): IngredientGroup {
+  if (GROUP_INGREDIENT_IDS.official.includes(id)) return "official";
+  if (GROUP_INGREDIENT_IDS.stats.includes(id)) return "stats";
+  return "intangibles";
+}
+
+export type NotableGameCategory =
+  | "all"
+  | "upsets"
+  | "march_madness"
+  | "big_ten_purdue";
+
+export interface NotableGameFilterOptions {
+  category: NotableGameCategory;
+  season: number | "all";
+  round?: string;
+}
+
+const BIG_TEN_TEAM_NAMES = new Set([
+  "Illinois Fighting Illini",
+  "Indiana Hoosiers",
+  "Iowa Hawkeyes",
+  "Maryland Terrapins",
+  "Michigan State Spartans",
+  "Michigan Wolverines",
+  "Minnesota Golden Gophers",
+  "Nebraska Cornhuskers",
+  "Northwestern Wildcats",
+  "Ohio State Buckeyes",
+  "Oregon Ducks",
+  "Penn State Lady Lions",
+  "Purdue Boilermakers",
+  "Rutgers Scarlet Knights",
+  "UCLA Bruins",
+  "USC Trojans",
+  "Washington Huskies",
+  "Wisconsin Badgers",
+]);
+
+/**
+ * Resolves a notable historical game's home and away team records within a
+ * season pool, accounting for program renames across seasons.
+ */
+export function resolveNotableGameTeams(
+  game: NotableGame,
+  poolForSeason: TeamSeasonRecord[]
+): { home: TeamSeasonRecord | undefined; away: TeamSeasonRecord | undefined } {
+  const findTeam = (rawName: string): TeamSeasonRecord | undefined => {
+    const exact = poolForSeason.find((t) => t.team_name === rawName);
+    if (exact) return exact;
+    const canonical = resolveCanonicalTeamName(rawName);
+    return canonical !== rawName
+      ? poolForSeason.find((t) => t.team_name === canonical)
+      : undefined;
+  };
+  return {
+    home: findTeam(game.home_team),
+    away: findTeam(game.away_team),
+  };
+}
+
+export function isBigTenOrPurdueGame(game: NotableGame): boolean {
+  return (
+    BIG_TEN_TEAM_NAMES.has(game.home_team) ||
+    BIG_TEN_TEAM_NAMES.has(game.away_team)
+  );
+}
+
+export function didHomeWinNotableGame(game: NotableGame): boolean {
+  if (game.winner === "home") return true;
+  if (game.winner === "away") return false;
+  if (game.winner === game.home_team) return true;
+  if (game.winner === game.away_team) return false;
+  return game.home_score > game.away_score;
+}
+
+export function filterNotableGamesList(
+  games: NotableGame[],
+  opts: NotableGameFilterOptions
+): NotableGame[] {
+  return games.filter((g) => {
+    if (opts.season !== "all" && g.season !== opts.season) return false;
+    if (opts.category === "upsets" && !g.upset) return false;
+    if (opts.category === "march_madness") {
+      if (!g.is_ncaa_tournament) return false;
+      if (opts.round && opts.round !== "ALL" && g.round_label !== opts.round) {
+        return false;
+      }
+    }
+    if (opts.category === "big_ten_purdue" && !isBigTenOrPurdueGame(g)) {
+      return false;
+    }
+    return true;
+  });
+}
+
 /**
  * Builds the 20-ingredient attribution breakdown comparing Team A vs. Team B,
- * showing raw values, active weights (%), and which team holds the edge.
+ * showing group, raw values, active weights (%), and which team holds the edge.
  */
 export function buildIngredientAttribution(
   teamA: TeamSeasonRecord,
@@ -266,6 +371,7 @@ export function buildIngredientAttribution(
 
     return {
       id,
+      group: getIngredientGroup(id),
       label: ATTRIBUTION_LABELS[id],
       teamAValue: formatIngredientRawValue(teamA, id),
       teamBValue: formatIngredientRawValue(teamB, id),

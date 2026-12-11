@@ -2,32 +2,38 @@
 
 Ready-to-paste submission materials for the Purdue University **Boiler Up, Hammer Data Challenge** and the **Big Ten Academic Alliance (BTAA) Data Viz Championship** (<https://forms.cloud.microsoft/r/WUdY0XHRFQ>).
 
-## 1. Data Visualization Title
+## 1. Data Visualization Title (Microsoft Form Page 2)
 
-Strictly Pre-Game Predictions: Interactive Ranking Lab & Poll Mispricing in NCAA Women's Basketball
+Strictly Pre-Game Predictions: 20-Signal Ranking Lab, Poll Blind Spots & Bracket Simulator in NCAA Women's Basketball
 
-## 2. Short Description of Data Visualization
+## 2. Short Description of Data Visualization (Microsoft Form Page 2)
 
-An interactive, zero-leakage walk-forward analytics dashboard (`v0.2.0`) evaluating 17,553 Division I NCAA Women's Basketball games (2024–2026) and 524 NCAA Tournament games (2018–2026). Using SportsDataverse (`wehoop`) possession-adjusted efficiency (`AdjEM = AdjO - AdjD`), strength-of-schedule adjustments, and `2006–2026` `athlete_id` roster histories (separating homegrown returning minutes from transfer portal experience), the app lets users build their own 100%-budget 10-ingredient ranking recipe in the **Ranking Lab**, explore where AP Poll voters and NCAA Tournament seeds misprice all 362 Division I teams in the **Mispricing Explorer**, and test 4-system head-to-head probabilities with 10-ingredient attribution in the **Matchup Simulator**. Across 2,253 AP-ranked and NCAA Tournament matchups (2024–2026), the ML Optimal 10-ingredient recipe achieves 84.6% accuracy (vs. 82.9% AP/Seed baseline) and wins 57.1% of disagreement games.
+An interactive, zero-leakage walk-forward analytics dashboard (`v1.0.0`) evaluating 17,553 Division I NCAA Women's Basketball games (2024–2026), 802 conference tournament games, and 524 NCAA Tournament games across 8 tournaments (2018–2026). Using SportsDataverse (`wehoop`) possession-adjusted efficiency (`AdjEM = AdjO - AdjD`), strength-of-schedule adjustments, and `2006–2026` `athlete_id` roster histories, the 4-tab app lets visitors: (1) audit blind spots across `AP/Seed`, `NET/WAB`, `NCAA RPI`, and `Elo` and load hole-filling recipes; (2) build custom 100%-budget **20-Signal Ranking & Bracket Lab** recipes with 10,000-sim Monte Carlo ESPN bracket scoring; (3) drill down from National to Conference to Team across 3,519 team-seasons (`2017–2026`) and Purdue's 10-year Big Ten trajectory; and (4) test 774 notable historical games in the **Matchup Simulator**. Across 2,253 AP-ranked and NCAA Tournament matchups (2024–2026), our pre-game Hybrid Roster model achieves 85.0% accuracy (0.1024 Brier) vs. 83.3% (0.1275 Brier) for the AP/Seed baseline.
 
 ## 3. URL to Access Data Visualization
 
 <https://benhirschy33.github.io/love-data-week-2027/>
 
-## 4. Jan 22 & Feb 12 Showcase Talking Points
+## 4. 3-Repo Lineage & Roadmap
+
+1. **`BenHirschy33/mm-bracket-flow` (March 2026 Prototype):** Initial interactive March Madness bracket-flow visualization concept.
+2. **`BenHirschy33/love-data-week-2027` (`v1.0.0`, Current):** Strictly pre-game, zero-leakage SportsDataverse (`wehoop`) analytics engine, 20-signal simplex optimizer, exact + Monte Carlo bracket DP, and 4-tab dashboard.
+3. **`Hoops Engine` (Post-Competition Roadmap):** Portable `wehoop` (NCAAW) and `hoopR` (NCAAM) multi-season forecasting and bracket optimization engine.
+
+## 5. Jan 22 & Feb 12 Showcase Talking Points
 
 ### 30-Second Pitch
 
-Every March, fans and selection committees lean heavily on AP Poll rankings and NCAA Tournament seeds—yet human voters often anchor on raw win-loss records instead of possession efficiency, strength of schedule, and roster continuity. We built a strictly pre-game, zero-leakage evaluation across 17,553 Division I women's basketball games (2024–2026) and turned it into a live **10-Ingredient Ranking Lab**. Our ML Optimal recipe beats the AP Poll and NCAA Seed baseline (84.6% vs. 82.9%) and wins 57.1% of disagreement games—while letting visitors tune all 10 ingredients, inspect all 362 D1 teams, and trace Purdue's 10-year Big Ten trajectory from 2017 to 2026.
+Every March, fans and selection committees lean heavily on AP Poll rankings, NET, RPI, and tournament seeds—yet every official system leaves predictable blind spots. We built a strictly pre-game, zero-leakage evaluation across 17,553 Division I women's basketball games (2024–2026) and 524 NCAA Tournament games (2018–2026), turning it into a 4-tab **20-Signal Ranking & Bracket Lab**. Our pre-game Hybrid Roster model beats the AP/Seed baseline in ranked & tournament matchups (85.0% vs. 83.3% accuracy, 0.1024 vs. 0.1275 Brier), while our **Best Bracket Score** recipe averages 976.1 expected ESPN points (1,167.5 modal) across 8 tournaments and lets visitors trace Purdue's 10-year Big Ten trajectory from 2017 to 2026.
 
 ### Three Key Empirical Insights
 
-1. **10-Ingredient Ranking Lab Beats Human Polls Pre-Game:** In the 2024–2026 AP-ranked and NCAA Tournament cohort (`n = 2,253` games), the 100%-budget simplex-optimized recipe reaches 84.6% accuracy vs. 82.9% for the 100% AP/Seed baseline, winning 57.1% of disagreement matchups—while Stat-Only (`Overall D1`, `n = 17,553`) achieves 75.6% accuracy and 71.5% on disagreements without any poll priors.
-2. **Star-Reliance Is a Survivorship Illusion, While Homegrown Continuity & Depth Matter:** Across 524 NCAA Tournament games (2018–2026), in-game top-scorer share difference correlates negatively with winning (`r = -0.22`), tempting post-hoc narratives—but using strictly *pre-game* rolling top-scorer share, that correlation collapses to `r = -0.02` (95% CI for `|r|` delta: `[0.08, 0.27]`). Tracking `2006–2026` `athlete_id` histories before tip-off isolates homegrown returning continuity from transfer portal experience alongside balanced bench depth (`bench_points_share`) and game-to-game consistency (`net_eff_std`).
-3. **All-362-Teams Mispricing & Purdue's Big Ten Trajectory (2017–2026):** As the Big Ten expanded to 18 teams, the conference median `AdjEM` more than doubled from `+7.85` (2017) to `+16.52` (2026), and the Big Ten NCAA Tournament cutoff rose from `+7.82` to `+15.56`. Using the live **Purdue & Big Ten** explorer, visitors can compare all 362 D1 teams under any custom recipe and trace Purdue's `+5.09` `AdjEM` rebound in 2026 (`13-17`, `+2.41` `AdjEM`, `#12` Big Ten SOS at `+10.38`) vs. 2025 (`9-19`, `-2.68`).
+1. **Every Official Ranking System Has Measurable Blind Spots (`n = 2,253` Ranked & Tourney Games, 2024–2026):** `Elo` leads official baselines at 84.5% accuracy (350 upsets, 15.5% upset rate), followed by `AP/Seed` at 83.3% (376 upsets, 16.7%), `NET/WAB` at 80.3% (445 upsets, 19.8%), and `NCAA RPI` at 79.1% (472 upsets, 21.0%). Blending Group B on-court stats and Group C context/intangibles in the **20-Signal Ranking Lab** improves full-D1 regular-season accuracy (`n = 16,332`) to 75.8% (0.1608 Brier) and wins 71.3% of disagreements with AP/Seed, while **Best Bracket Score** achieves 976.1 mean expected ESPN bracket points across 8 NCAA Tournaments (10,000 Monte Carlo sims).
+2. **Star-Reliance Is a Survivorship Illusion, While Homegrown Continuity & Depth Matter:** Across 524 NCAA Tournament games (2018–2026), in-game top-scorer share difference correlates negatively with winning (`r = -0.218`), tempting post-hoc hero-ball narratives—but using strictly *pre-game* rolling top-scorer share, that correlation collapses to `r = -0.022` (delta `+0.196`, 95% CI `[0.082, 0.267]`). Adding pre-game roster and context signals lowers Brier score across all 17,553 D1 games by `0.0080` (`p < 0.001`).
+3. **All-D1 Mispricing & Purdue's Big Ten Trajectory (2017–2026):** Across 3,519 D1 team-seasons (`2017–2026`), visitors can compare their custom 20-signal recipe against `AP/Seed`, `NET/WAB`, `NCAA RPI`, `Elo`, or `Raw Win-Loss %`, and inspect Purdue's 10-year Big Ten trajectory (`13-17` in 2026, `#10` Big Ten SOS, `13.19` AdjEM gap to the rising Big Ten NCAA Tournament cutoff).
 
-## 5. BTAA AI Disclosure Log
+## 6. BTAA AI Disclosure Log
 
-- **Scope of AI Assistance:** AI coding assistants (Antigravity / LLM agents) were used under human architectural direction to scaffold and refactor the Python analytics pipeline (`src/`), generate TypeScript/React/Apache ECharts UI components (`app/src/`), write unit and Playwright end-to-end tests, and draft documentation.
-- **Human Verification & Data Integrity Controls:** All statistical claims, walk-forward temporal splits, paired bootstrap tests, and JSON data contracts (`data/processed/*.json`) were executed deterministically from local `wehoop` NCAA Women's Basketball datasets (`data/raw/`, excluded from version control). Automated CI checks (`pytest`, `ruff`, TypeScript `tsc`, Vitest, Playwright at desktop `1280x800` and mobile `375x812`, `markdownlint-cli2`, and `gitleaks`) validate every change prior to merge.
+- **Scope of AI Assistance:** AI coding assistants (Antigravity / LLM agents) were used under human architectural direction to build and refactor the Python analytics pipeline (`src/`), TypeScript/React/Apache ECharts UI components (`app/src/`), Vitest unit tests, Playwright end-to-end tests, and documentation.
+- **Human Verification & Data Integrity Controls:** All statistical claims, walk-forward temporal splits, paired bootstrap tests, bracket DP evaluations, and JSON data contracts (`data/processed/*.json`) were executed deterministically from local `wehoop` NCAA Women's Basketball datasets (`data/raw/`, excluded from version control). Automated CI checks (`pytest`, `ruff`, TypeScript `tsc`, Vitest, Playwright at desktop `1280x800` and mobile `375x812`, `markdownlint-cli2`, and `gitleaks`) validate every change prior to merge.
 - **Zero-Leakage Guarantee:** External BartTorvik season-end snapshots are flagged (`is_season_end_snapshot: true`) and strictly excluded from walk-forward model training; AI tools never fabricated or interpolated underlying game records.
