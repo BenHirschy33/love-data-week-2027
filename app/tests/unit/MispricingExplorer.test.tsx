@@ -52,7 +52,9 @@ describe("MispricingExplorer", () => {
       /3\. Eligible Team/i
     ) as HTMLSelectElement;
     expect(teamSelect.options.length).toBeGreaterThan(300);
-    expect(teamSelect.options[0].text).toContain("Custom #1 vs. Baseline #");
+    expect(teamSelect.value).toBe("");
+    expect(teamSelect.options[0].text).toBe("All Teams (no team selected)");
+    expect(teamSelect.options[1].text).toContain("Custom #1 vs. Baseline #");
 
     expect(
       screen.queryByTestId("conference-mispricing-summary")
@@ -62,6 +64,12 @@ describe("MispricingExplorer", () => {
     ).not.toBeInTheDocument();
 
     const profile = screen.getByTestId("team-mispricing-profile");
+    expect(
+      within(profile).getByTestId("team-profile-empty-state")
+    ).toBeInTheDocument();
+    expect(profile).toHaveTextContent(/No team selected/i);
+
+    fireEvent.change(teamSelect, { target: { value: teamSelect.options[1].value } });
     const scoreMatch = profile.textContent?.match(
       /Custom Rank \(Score\)#\d+\s*\((\d+\.\d+)\)/
     );
@@ -163,6 +171,19 @@ describe("MispricingExplorer", () => {
       screen.getByTestId("conference-mispricing-summary")
     ).toHaveTextContent("Big Ten Mispricing Summary (2026)");
 
+    const bigTenTeamSelect = screen.getByLabelText(
+      /3\. Eligible Team/i
+    ) as HTMLSelectElement;
+    expect(bigTenTeamSelect.value).toBe("");
+    expect(bigTenTeamSelect.options[0].text).toBe(
+      "All Teams (no team selected)"
+    );
+    const profileAfterBigTen = screen.getByTestId("team-mispricing-profile");
+    expect(
+      within(profileAfterBigTen).getByTestId("team-profile-empty-state")
+    ).toBeInTheDocument();
+    expect(profileAfterBigTen).not.toHaveTextContent("Iowa Hawkeyes");
+
     // Searchable team selector works with Conference = ALL
     fireEvent.change(screen.getByLabelText(/2\. Conference/i), {
       target: { value: "ALL" },
@@ -172,8 +193,8 @@ describe("MispricingExplorer", () => {
     const teamSelect = screen.getByLabelText(
       /3\. Eligible Team/i
     ) as HTMLSelectElement;
-    expect(teamSelect.options.length).toBe(1);
-    expect(teamSelect.options[0].text).toContain("UConn Huskies");
+    expect(teamSelect.options.length).toBe(2);
+    expect(teamSelect.options[1].text).toContain("UConn Huskies");
   });
 
   it("dynamically recomputes baseline ranks and mispricing gaps when Compare Against changes", async () => {
@@ -223,14 +244,14 @@ describe("MispricingExplorer", () => {
     const teamSelect = screen.getByLabelText(
       /3\. Eligible Team/i
     ) as HTMLSelectElement;
-    const initialTopTeam = teamSelect.options[0].text;
+    const initialTopTeam = teamSelect.options[1].text;
 
     rerender(
       <MispricingExplorer activeWeights={soloWeightMap("bench_depth")} />
     );
     const updatedTopTeam = (
       screen.getByLabelText(/3\. Eligible Team/i) as HTMLSelectElement
-    ).options[0].text;
+    ).options[1].text;
 
     expect(updatedTopTeam).not.toBe(initialTopTeam);
   });
@@ -248,6 +269,6 @@ describe("MispricingExplorer", () => {
     const teamSelect = screen.getByLabelText(
       /3\. Eligible Team/i
     ) as HTMLSelectElement;
-    expect(teamSelect.options.length).toBe(64);
+    expect(teamSelect.options.length).toBe(65);
   });
 });

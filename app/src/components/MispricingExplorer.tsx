@@ -221,16 +221,11 @@ export function MispricingExplorer({
   }, [rankedPool, activeConference, teamSearch]);
 
   const selectedEntry: RankedTeamEntry | null = useMemo(() => {
-    if (selectedTeamKey) {
-      const found = eligibleTeams.find(
-        (e) => `${e.team.season}-${e.team.team_id}` === selectedTeamKey
-      );
-      if (found) return found;
-    }
+    if (!selectedTeamKey) return null;
     return (
-      eligibleTeams.find((e) => e.valuation !== "fairly_valued") ??
-      eligibleTeams[0] ??
-      null
+      eligibleTeams.find(
+        (e) => `${e.team.season}-${e.team.team_id}` === selectedTeamKey
+      ) ?? null
     );
   }, [eligibleTeams, selectedTeamKey]);
 
@@ -589,24 +584,28 @@ export function MispricingExplorer({
             <select
               id="explorer-team"
               value={selectedOptionValue}
-              onChange={(e) => setSelectedTeamKey(e.target.value)}
+              onChange={(e) => setSelectedTeamKey(e.target.value || null)}
               disabled={eligibleTeams.length === 0}
               className="mt-1.5 w-full rounded-md border border-slate-300 bg-[#FAFAF7] px-3 py-1.5 text-sm text-slate-900"
             >
               {eligibleTeams.length === 0 ? (
                 <option value="">No eligible teams</option>
               ) : (
-                eligibleTeams.map((entry) => {
-                  const key = `${entry.team.season}-${entry.team.team_id}`;
-                  return (
-                    <option key={key} value={key}>
-                      {season === "all" ? `(${entry.team.season}) ` : ""}
-                      {entry.team.team_name} ({entry.team.wins}-{entry.team.losses}
-                      ) — Custom #{entry.customRank} vs. Baseline #
-                      {entry.baselineRank}
-                    </option>
-                  );
-                })
+                <>
+                  <option value="">All Teams (no team selected)</option>
+                  {eligibleTeams.map((entry) => {
+                    const key = `${entry.team.season}-${entry.team.team_id}`;
+                    return (
+                      <option key={key} value={key}>
+                        {season === "all" ? `(${entry.team.season}) ` : ""}
+                        {entry.team.team_name} ({entry.team.wins}-
+                        {entry.team.losses}
+                        ) — Custom #{entry.customRank} vs. Baseline #
+                        {entry.baselineRank}
+                      </option>
+                    );
+                  })}
+                </>
               )}
             </select>
           </div>
@@ -882,10 +881,25 @@ export function MispricingExplorer({
                 </div>
               )}
             </div>
-          ) : (
+          ) : eligibleTeams.length === 0 ? (
             <p className="mt-4 text-sm text-slate-500">
               No teams match the current filters.
             </p>
+          ) : (
+            <div
+              data-testid="team-profile-empty-state"
+              className="mt-4 rounded-md border border-dashed border-slate-300 bg-[#FAFAF7] p-4 text-sm text-slate-600"
+            >
+              <p className="font-semibold text-slate-800">No team selected</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                Select a team from the{" "}
+                <span className="font-medium text-slate-800">
+                  Eligible Team
+                </span>{" "}
+                dropdown, click any point on the scatter plot, or click a row in
+                the mispricing table below to inspect its 20-ingredient profile.
+              </p>
+            </div>
           )}
         </div>
       </div>
