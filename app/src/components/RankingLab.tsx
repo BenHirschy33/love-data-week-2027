@@ -601,6 +601,15 @@ export function RankingLab({
               ariaLabel={`Accuracy comparison chart for ${selectedContext.label}`}
             />
           </div>
+          {(contextId === "full_season" ||
+            contextId === "conference_tournaments") && (
+            <p className="mt-2 text-xs text-slate-500">
+              Note: Full Season (n = 2,909) includes ~656 unranked Conference
+              Tournament games where AP/Seed has no rank (50/50 fallback); on
+              the 2,253 AP-ranked &amp; NCAA-seeded games audited on Tab 1,
+              AP/Seed alone is 83.3%.
+            </p>
+          )}
         </div>
       </div>
 
