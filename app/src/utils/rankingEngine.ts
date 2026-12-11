@@ -63,7 +63,10 @@ export const GROUP_INGREDIENT_IDS: Record<IngredientGroup, readonly IngredientId
   ],
 };
 
-export const CONTEXT_CODE_MAP: Record<RankingContextId, EvalGameContextCode> = {
+export const CONTEXT_CODE_MAP: Record<
+  Exclude<RankingContextId, "full_season">,
+  EvalGameContextCode
+> = {
   regular_season: "rs",
   conference_tournaments: "ct",
   march_madness: "mm",
@@ -337,6 +340,15 @@ export function evaluateContextWeights(
   logitScale = 1.35,
   hcaLogit = 0.55
 ): CustomEvaluationResult {
+  if (contextId === "full_season") {
+    return evaluateCustomWeights(
+      games,
+      weights,
+      logitScale,
+      hcaLogit,
+      (g) => g.s >= 2024 && g.s <= 2026
+    );
+  }
   const code = CONTEXT_CODE_MAP[contextId];
   return evaluateCustomWeights(
     games,

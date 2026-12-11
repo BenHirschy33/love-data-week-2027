@@ -182,6 +182,35 @@ describe("evaluateCustomWeights & evaluateContextWeights", () => {
     }
   });
 
+  it("evaluates full_season across all 2024-2026 games in eval_games (n=2,909)", () => {
+    const { logit_scale, hca_coef } = rankingLabData.calibration;
+    const expectedGames = rankingLabData.eval_games.filter(
+      (g) => g.s >= 2024 && g.s <= 2026
+    ).length;
+
+    const official = evaluateContextWeights(
+      rankingLabData.eval_games,
+      toPctWeights(rankingLabData.presets.regular_season.official_only.weights),
+      "full_season",
+      logit_scale,
+      hca_coef
+    );
+    const allIn = evaluateContextWeights(
+      rankingLabData.eval_games,
+      toPctWeights(rankingLabData.presets.regular_season.overall_all_in.weights),
+      "full_season",
+      logit_scale,
+      hca_coef
+    );
+
+    expect(expectedGames).toBe(2909);
+    expect(official.nGames).toBe(expectedGames);
+    expect(allIn.nGames).toBe(expectedGames);
+    expect(allIn.accuracy).not.toBeNull();
+    expect(allIn.accuracy!).toBeGreaterThan(0.8);
+    expect(allIn.confidenceError!).toBeLessThan(official.confidenceError!);
+  });
+
   it("supports filtering and returns null metrics when no games match", () => {
     const empty = evaluateCustomWeights(
       rankingLabData.eval_games,
