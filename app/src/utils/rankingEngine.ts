@@ -359,8 +359,10 @@ export function rankTeamsWithWeights(
 ): RankedTeamEntry[] {
   const filtered = teams.filter((team) => {
     const apRank = team.ap_seed_rank ?? team.ap_rank ?? null;
-    if (mode === "ap_top25") return apRank !== null;
-    if (mode === "ncaa_tournament") return team.ncaa_seed !== null;
+    if (mode === "ap_top25") return apRank !== null && apRank <= 25;
+    if (mode === "ncaa_tournament") {
+      return Boolean(team.made_ncaa_tournament) || team.ncaa_seed != null;
+    }
     return true;
   });
 

@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { loadTeamSeasons, rankingLabData } from "../../src/data/contracts";
+import {
+  loadNotableGames,
+  loadTeamSeasons,
+  rankingLabData,
+} from "../../src/data/contracts";
 import {
   buildIngredientAttribution,
   computeFourSystemProbabilities,
   computeWeightedWinProbability,
+  didHomeWinNotableGame,
+  filterNotableGamesList,
   normalizeWeightsToPct,
 } from "../../src/utils/matchupSimulation";
 import { createZeroWeightMap } from "../../src/utils/rankingEngine";
@@ -132,7 +138,38 @@ describe("matchupSimulation utilities", () => {
       rankingLabData.presets.regular_season.overall_all_in.weights
     );
     expect(rows).toHaveLength(20);
+    expect(rows.filter((r) => r.group === "official")).toHaveLength(4);
+    expect(rows.filter((r) => r.group === "stats")).toHaveLength(6);
+    expect(rows.filter((r) => r.group === "intangibles")).toHaveLength(10);
     const totalWeight = rows.reduce((s, r) => s + r.activeWeightPct, 0);
     expect(totalWeight).toBeCloseTo(100, 6);
+  });
+
+  it("filters notable games by category, season, and round and resolves winner", async () => {
+    const ng = await loadNotableGames();
+    const upsets = filterNotableGamesList(ng.games, {
+      category: "upsets",
+      season: "all",
+    });
+    expect(upsets.length).toBeGreaterThan(0);
+    expect(upsets.every((g) => g.upset)).toBe(true);
+
+    const mmRound64 = filterNotableGamesList(ng.games, {
+      category: "march_madness",
+      season: 2024,
+      round: "Round of 64",
+    });
+    expect(mmRound64.length).toBeGreaterThan(0);
+    expect(
+      mmRound64.every(
+        (g) =>
+          g.season === 2024 &&
+          g.is_ncaa_tournament &&
+          g.round_label === "Round of 64"
+      )
+    ).toBe(true);
+
+    const first = ng.games[0];
+    expect(typeof didHomeWinNotableGame(first)).toBe("boolean");
   });
 });

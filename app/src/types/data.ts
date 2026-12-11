@@ -364,7 +364,7 @@ export interface NotableGame {
   season: number;
   sos_eff_home_prob: number;
   upset: boolean;
-  winner: "home" | "away";
+  winner: "home" | "away" | string;
 }
 
 export interface NotableGamesContract {

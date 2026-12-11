@@ -52,13 +52,13 @@ export function MethodologyFooter() {
           </div>
           <div className="rounded-lg border border-slate-200 bg-[#FAFAF7] p-4">
             <h3 className="font-bold text-slate-900">
-              10-Ingredient 100% Budget Optimization
+              20-Signal 100% Budget Optimization
             </h3>
             <p className="mt-1.5 text-slate-600">
-              All 10 ranking ingredients live on a 100%-budget simplex: adding
-              weight to one factor automatically trims the others proportionally
-              so you can compare pure efficiency, human polls, and balanced
-              recipes fairly.
+              All 20 ranking signals across Official Rankings (Group A), On-Court
+              Stats (Group B), and Context &amp; Intangibles (Group C) live on a
+              100%-budget simplex: adding weight to one factor trims unlocked
+              factors proportionally.
             </p>
           </div>
           <div className="rounded-lg border border-slate-200 bg-[#FAFAF7] p-4">
@@ -125,6 +125,14 @@ export function MethodologyFooter() {
                     possession and box-score schema contracts map 1:1 between{" "}
                     <code>wehoop</code> (women&apos;s) and{" "}
                     <code>hoopR</code> (men&apos;s) SportsDataverse releases.
+                  </li>
+                  <li>
+                    <strong>3-Repo Lineage &amp; Roadmap:</strong> Evolved from
+                    the March 2026 prototype (<code>BenHirschy33/mm-bracket-flow</code>)
+                    into this <code>v1.0.0</code> zero-leakage SportsDataverse
+                    engine (<code>BenHirschy33/love-data-week-2027</code>),
+                    with post-competition expansion planned in{" "}
+                    <code>Hoops Engine</code>.
                   </li>
                   <li>
                     <strong>AI Disclosure:</strong> This interactive web

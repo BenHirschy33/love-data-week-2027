@@ -7,10 +7,12 @@ import {
   summaryDiagnosticsData,
 } from "../../src/data/contracts";
 import {
+  classifyMispricing,
   computeBigTenSosRank,
   computePurdueFourFactorsSummary,
   filterMatchups,
   filterMispricingTeams,
+  getBaselineRank,
   simulateMatchup,
 } from "../../src/utils/analytics";
 
@@ -62,9 +64,12 @@ describe("Mispricing filter logic", () => {
       search: "",
     });
     expect(ap2026.length).toBeGreaterThan(0);
+    expect(ap2026.length).toBeLessThanOrEqual(25);
     expect(
       ap2026.every(
-        (t) => t.season === 2026 && (t.ap_seed_rank ?? t.ap_rank) !== null
+        (t) =>
+          t.season === 2026 &&
+          (t.ap_seed_rank ?? t.ap_rank ?? 999) <= 25
       )
     ).toBe(true);
 
@@ -139,5 +144,29 @@ describe("Purdue Spotlight analytics", () => {
       "orb_off",
       "ftr_off",
     ]);
+  });
+
+  it("computes baseline ranks across all 5 comparison systems and classifies mispricing", async () => {
+    const teamSeasonsData = await loadTeamSeasons();
+    const purdue = teamSeasonsData.teams.find(
+      (t) => t.season === 2026 && t.team_name === "Purdue Boilermakers"
+    )!;
+    expect(getBaselineRank(purdue, "ap_seed", "all_d1", 99)).toBe(
+      purdue.ap_seed_rank
+    );
+    expect(getBaselineRank(purdue, "net_wab", "all_d1", 99)).toBe(
+      purdue.net_wab_rank
+    );
+    expect(getBaselineRank(purdue, "ncaa_rpi", "all_d1", 99)).toBe(
+      purdue.rpi_rank
+    );
+    expect(getBaselineRank(purdue, "elo", "all_d1", 99)).toBe(purdue.elo_rank);
+    expect(getBaselineRank(purdue, "win_pct", "all_d1", 99)).toBe(
+      purdue.win_pct_rank
+    );
+
+    expect(classifyMispricing(5)).toBe("undervalued");
+    expect(classifyMispricing(-5)).toBe("overvalued");
+    expect(classifyMispricing(0)).toBe("fairly_valued");
   });
 });

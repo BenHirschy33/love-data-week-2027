@@ -8,6 +8,7 @@ import { EChart } from "./EChart";
 
 export interface TakeawaysTabProps {
   onLoadRecipeInLab: (weights: WeightMap, label: string) => void;
+  onExploreBigTenPurdue?: () => void;
 }
 
 const SYSTEM_ORDER: readonly BlindSpotSystemKey[] = [
@@ -17,7 +18,10 @@ const SYSTEM_ORDER: readonly BlindSpotSystemKey[] = [
   "elo",
 ];
 
-export function TakeawaysTab({ onLoadRecipeInLab }: TakeawaysTabProps) {
+export function TakeawaysTab({
+  onLoadRecipeInLab,
+  onExploreBigTenPurdue,
+}: TakeawaysTabProps) {
   const [selectedSystemKey, setSelectedSystemKey] =
     useState<BlindSpotSystemKey>("ap_seed");
 
@@ -285,6 +289,16 @@ export function TakeawaysTab({ onLoadRecipeInLab }: TakeawaysTabProps) {
                 </>
               )}
             </p>
+            {onExploreBigTenPurdue && (
+              <button
+                type="button"
+                data-testid="explore-big-ten-purdue-cta"
+                onClick={onExploreBigTenPurdue}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[#9D824A] bg-[#18181B] px-3 py-1.5 text-xs font-semibold text-[#CFB991] transition hover:bg-[#27272A]"
+              >
+                Explore Big Ten / Purdue →
+              </button>
+            )}
           </div>
         </div>
 

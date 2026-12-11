@@ -115,13 +115,13 @@ describe("MispricingExplorer", () => {
     expect(profile).toHaveTextContent("Top-1 Scorer Share");
   });
 
-  it("jumps to 2026 Big Ten Purdue Boilermakers and renders inline PurdueSpotlight on quick-fill click", async () => {
+  it("jumps to 2026 Big Ten Purdue Boilermakers and renders inline PurdueSpotlight on Purdue quick-pick click", async () => {
     await renderLoadedExplorer();
 
     fireEvent.change(screen.getByLabelText(/1\. Season/i), {
       target: { value: "2024" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "AP Top-25" }));
+    fireEvent.click(screen.getByRole("button", { name: "AP Top 25" }));
 
     fireEvent.click(screen.getByTestId("purdue-quick-fill"));
 
@@ -144,6 +144,42 @@ describe("MispricingExplorer", () => {
         })
       ).toBeInTheDocument();
     });
+  });
+
+  it("switches to Big Ten conference view on Big Ten quick-pick click and supports team search", async () => {
+    await renderLoadedExplorer();
+
+    fireEvent.click(screen.getByTestId("big-ten-quick-fill"));
+    expect(
+      (screen.getByLabelText(/2\. Conference/i) as HTMLSelectElement).value
+    ).toBe("Big Ten");
+    expect(
+      screen.getByTestId("conference-mispricing-summary")
+    ).toHaveTextContent("Big Ten Mispricing Summary (2026)");
+
+    // Searchable team selector works with Conference = ALL
+    fireEvent.change(screen.getByLabelText(/2\. Conference/i), {
+      target: { value: "ALL" },
+    });
+    const searchInput = screen.getByLabelText(/Search eligible team/i);
+    fireEvent.change(searchInput, { target: { value: "UConn" } });
+    const teamSelect = screen.getByLabelText(
+      /3\. Eligible Team/i
+    ) as HTMLSelectElement;
+    expect(teamSelect.options.length).toBe(1);
+    expect(teamSelect.options[0].text).toContain("UConn Huskies");
+  });
+
+  it("dynamically recomputes baseline ranks and mispricing gaps when Compare Against changes", async () => {
+    await renderLoadedExplorer();
+    const table = screen.getByTestId("explorer-mispricing-table");
+    const initialText = table.textContent;
+
+    fireEvent.click(screen.getByRole("button", { name: /NCAA RPI/i }));
+    expect(table.textContent).not.toBe(initialText);
+    expect(
+      screen.getByRole("heading", { name: /Mispricing Breakdown vs\. NCAA RPI/i })
+    ).toBeInTheDocument();
   });
 
   it("responds to purdueJumpSignal increments from parent", async () => {
@@ -183,20 +219,19 @@ describe("MispricingExplorer", () => {
     expect(updatedTopTeam).not.toBe(initialTopTeam);
   });
 
-  it("supports 2017-2023 seasons and auto-switches pool to All D1", async () => {
+  it("supports 2017-2023 seasons and NCAA Tournament Field pool", async () => {
     await renderLoadedExplorer();
 
-    fireEvent.click(screen.getByRole("button", { name: "NCAA Tourney" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "NCAA Tournament Field" })
+    );
     fireEvent.change(screen.getByLabelText(/1\. Season/i), {
       target: { value: "2019" },
     });
 
-    expect(
-      screen.getByText(/2017–2023 seasons use All D1 pool\./i)
-    ).toBeInTheDocument();
     const teamSelect = screen.getByLabelText(
       /3\. Eligible Team/i
     ) as HTMLSelectElement;
-    expect(teamSelect.options.length).toBeGreaterThan(300);
+    expect(teamSelect.options.length).toBe(64);
   });
 });

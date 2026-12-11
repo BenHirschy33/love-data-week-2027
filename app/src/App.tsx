@@ -39,7 +39,7 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[#FAFAF7] text-[#0F172A]">
-      <HeroSummary onJumpToPurdue={handleJumpToPurdue} />
+      <HeroSummary />
       <TabShell
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -48,7 +48,10 @@ export function App() {
       />
       <main>
         {activeTab === "takeaways" && (
-          <TakeawaysTab onLoadRecipeInLab={handleLoadRecipeInLab} />
+          <TakeawaysTab
+            onLoadRecipeInLab={handleLoadRecipeInLab}
+            onExploreBigTenPurdue={handleJumpToPurdue}
+          />
         )}
         {activeTab === "lab" && (
           <RankingLab

@@ -2,9 +2,16 @@ import type {
   MispricingMatchup,
   PurdueSeasonEntry,
   TeamSeasonRecord,
+  ValuationLabel,
 } from "../types/data";
 
-export type ExplorerMode = "ap_top25" | "ncaa_tournament";
+export type ExplorerMode = "all_d1" | "ap_top25" | "ncaa_tournament";
+export type BaselineSystemId =
+  | "ap_seed"
+  | "net_wab"
+  | "ncaa_rpi"
+  | "elo"
+  | "win_pct";
 export type CourtSetting = "home" | "away" | "neutral";
 
 export interface MispricingFilter {
@@ -42,11 +49,16 @@ export function filterMispricingTeams(
       return false;
     }
 
-    if (filter.mode === "ap_top25" && (team.ap_seed_rank ?? team.ap_rank ?? null) === null) {
+    const apRank = team.ap_seed_rank ?? team.ap_rank ?? null;
+    if (filter.mode === "ap_top25" && (apRank === null || apRank > 25)) {
       return false;
     }
 
-    if (filter.mode === "ncaa_tournament" && team.ncaa_seed === null) {
+    if (
+      filter.mode === "ncaa_tournament" &&
+      !team.made_ncaa_tournament &&
+      team.ncaa_seed == null
+    ) {
       return false;
     }
 
@@ -148,6 +160,42 @@ export function simulateMatchup(
     hcaPoints,
     rosterStabilityEdgeA,
   };
+}
+
+/**
+ * Returns a team's rank under the selected comparison baseline system.
+ */
+export function getBaselineRank(
+  team: TeamSeasonRecord,
+  baseline: BaselineSystemId,
+  mode: ExplorerMode,
+  fallbackRank: number
+): number {
+  switch (baseline) {
+    case "ap_seed": {
+      if (mode === "ncaa_tournament" && team.ncaa_seed != null) {
+        return (team.ncaa_seed - 1) * 4 + 2;
+      }
+      return team.ap_seed_rank ?? team.ap_rank ?? fallbackRank;
+    }
+    case "net_wab":
+      return team.net_wab_rank ?? fallbackRank;
+    case "ncaa_rpi":
+      return team.rpi_rank ?? fallbackRank;
+    case "elo":
+      return team.elo_rank ?? fallbackRank;
+    case "win_pct":
+      return team.win_pct_rank ?? fallbackRank;
+  }
+}
+
+/**
+ * Classifies mispricing (`baselineRank - customRank`) into a valuation bucket.
+ */
+export function classifyMispricing(mispricingGap: number): ValuationLabel {
+  if (mispricingGap >= 5) return "undervalued";
+  if (mispricingGap <= -5) return "overvalued";
+  return "fairly_valued";
 }
 
 export function formatPct(value: number, digits = 1): string {

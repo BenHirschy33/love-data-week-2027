@@ -1,10 +1,13 @@
 import type {
+  IngredientGroup,
   IngredientId,
+  NotableGame,
   TeamSeasonRecord,
   WeightMap,
 } from "../types/data";
 import { formatPct, formatSigned, type CourtSetting } from "./analytics";
 import {
+  GROUP_INGREDIENT_IDS,
   INGREDIENT_ORDER,
   createZeroWeightMap,
   presetWeightsToPercent,
@@ -21,6 +24,7 @@ export interface SystemWinProb {
 
 export interface IngredientAttributionRow {
   id: IngredientId;
+  group: IngredientGroup;
   label: string;
   teamAValue: string;
   teamBValue: string;
@@ -243,9 +247,81 @@ function formatIngredientRawValue(
   }
 }
 
+function getIngredientGroup(id: IngredientId): IngredientGroup {
+  if (GROUP_INGREDIENT_IDS.official.includes(id)) return "official";
+  if (GROUP_INGREDIENT_IDS.stats.includes(id)) return "stats";
+  return "intangibles";
+}
+
+export type NotableGameCategory =
+  | "all"
+  | "upsets"
+  | "march_madness"
+  | "big_ten_purdue";
+
+export interface NotableGameFilterOptions {
+  category: NotableGameCategory;
+  season: number | "all";
+  round?: string;
+}
+
+const BIG_TEN_TEAM_KEYWORDS = [
+  "Purdue",
+  "Indiana",
+  "Iowa",
+  "Ohio State",
+  "Michigan",
+  "Maryland",
+  "UCLA",
+  "USC",
+  "Oregon",
+  "Washington",
+  "Illinois",
+  "Nebraska",
+  "Minnesota",
+  "Wisconsin",
+  "Penn State",
+  "Rutgers",
+  "Northwestern",
+];
+
+export function isBigTenOrPurdueGame(game: NotableGame): boolean {
+  return BIG_TEN_TEAM_KEYWORDS.some(
+    (kw) => game.home_team.includes(kw) || game.away_team.includes(kw)
+  );
+}
+
+export function didHomeWinNotableGame(game: NotableGame): boolean {
+  if (game.winner === "home") return true;
+  if (game.winner === "away") return false;
+  if (game.winner === game.home_team) return true;
+  if (game.winner === game.away_team) return false;
+  return game.home_score > game.away_score;
+}
+
+export function filterNotableGamesList(
+  games: NotableGame[],
+  opts: NotableGameFilterOptions
+): NotableGame[] {
+  return games.filter((g) => {
+    if (opts.season !== "all" && g.season !== opts.season) return false;
+    if (opts.category === "upsets" && !g.upset) return false;
+    if (opts.category === "march_madness") {
+      if (!g.is_ncaa_tournament) return false;
+      if (opts.round && opts.round !== "ALL" && g.round_label !== opts.round) {
+        return false;
+      }
+    }
+    if (opts.category === "big_ten_purdue" && !isBigTenOrPurdueGame(g)) {
+      return false;
+    }
+    return true;
+  });
+}
+
 /**
  * Builds the 20-ingredient attribution breakdown comparing Team A vs. Team B,
- * showing raw values, active weights (%), and which team holds the edge.
+ * showing group, raw values, active weights (%), and which team holds the edge.
  */
 export function buildIngredientAttribution(
   teamA: TeamSeasonRecord,
@@ -266,6 +342,7 @@ export function buildIngredientAttribution(
 
     return {
       id,
+      group: getIngredientGroup(id),
       label: ATTRIBUTION_LABELS[id],
       teamAValue: formatIngredientRawValue(teamA, id),
       teamBValue: formatIngredientRawValue(teamB, id),

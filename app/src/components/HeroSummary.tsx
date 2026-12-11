@@ -1,11 +1,7 @@
 import { rankingLabData, summaryDiagnosticsData } from "../data/contracts";
 import { formatPct } from "../utils/analytics";
 
-interface HeroSummaryProps {
-  onJumpToPurdue: () => void;
-}
-
-export function HeroSummary({ onJumpToPurdue }: HeroSummaryProps) {
+export function HeroSummary() {
   const allGames = summaryDiagnosticsData.cohorts.all_games_24_26;
   const rankedCohort =
     summaryDiagnosticsData.cohorts.combined_ranked_and_tourney_24_26;
@@ -54,31 +50,10 @@ export function HeroSummary({ onJumpToPurdue }: HeroSummaryProps) {
               aria-label="Section navigation"
               className="flex flex-wrap gap-4 text-xs font-medium text-slate-600"
             >
-              <a href="#ranking-lab" className="hover:text-[#0072B2]">
-                Ranking Lab
-              </a>
-              <a href="#mispricing-explorer" className="hover:text-[#0072B2]">
-                Mispricing Explorer
-              </a>
-              <a href="#matchup-simulator" className="hover:text-[#0072B2]">
-                Matchup Simulator
-              </a>
               <a href="#methodology" className="hover:text-[#0072B2]">
                 Methodology
               </a>
             </nav>
-            <button
-              type="button"
-              data-testid="purdue-jump-button"
-              onClick={onJumpToPurdue}
-              className="inline-flex items-center gap-2 rounded-full border border-[#9D824A]/60 bg-[#FAF6EC] px-3 py-1.5 text-xs font-semibold text-slate-900 transition-colors hover:border-[#9D824A] hover:bg-[#F3EBDA]"
-            >
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 rounded-full bg-[#9D824A]"
-              />
-              Purdue &amp; Big Ten
-            </button>
           </div>
         </div>
 
