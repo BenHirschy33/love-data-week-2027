@@ -59,6 +59,13 @@ export function TakeawaysTab({
 
   const systems = summaryDiagnosticsData.blind_spot_diagnostics.systems;
   const selectedSystem = systems[selectedSystemKey];
+  const combinedCohort =
+    summaryDiagnosticsData.cohorts.combined_ranked_and_tourney_24_26;
+  const regSeasonApCohort =
+    summaryDiagnosticsData.cohorts.ap_top25_regular_season_24_26;
+  const blendedModel = combinedCohort.models.hybrid_roster;
+  const regSeasonApSolo = regSeasonApCohort.models.ap_seed;
+  const regSeasonApBlended = regSeasonApCohort.models.hybrid_roster;
 
   const starTest =
     summaryDiagnosticsData.hypothesis_tests.ingame_vs_pregame_top1_share_ncaa_18_26;
@@ -193,10 +200,23 @@ export function TakeawaysTab({
             Official Ranking Blind Spots &amp; What Helps Offset Them
           </h3>
           <p className="mt-1 text-xs text-slate-600">
-            AP/Seed covers ranked &amp; tournament matchups (n=2,253), whereas
-            our all-D1 models evaluate all 16,332+ regular-season games (17,553
-            total D1 games). Select any system to inspect its upset profile and
-            load its hole-filling recipe.
+            All 4 cards below are evaluated on the exact same{" "}
+            <span className="font-semibold text-slate-800">
+              {combinedCohort.n_games.toLocaleString()} AP-Ranked &amp; NCAA
+              Tournament games combined
+            </span>{" "}
+            (2024–2026; Regular Season AP-only is{" "}
+            <span className="font-mono font-semibold text-slate-800">
+              {formatPct(regSeasonApSolo.accuracy, 1)}
+            </span>{" "}
+            solo /{" "}
+            <span className="font-mono font-semibold text-[#009E73]">
+              {formatPct(regSeasonApBlended.accuracy, 1)}
+            </span>{" "}
+            with hole-fillers across{" "}
+            {regSeasonApCohort.n_games.toLocaleString()} games). Select any
+            system to inspect its upset profile and load its hole-filling
+            recipe.
           </p>
         </div>
 
@@ -206,6 +226,8 @@ export function TakeawaysTab({
             const sys = systems[key];
             const narrative = SYSTEM_NARRATIVES[key];
             const isSelected = key === selectedSystemKey;
+            const accLiftPts = (blendedModel.accuracy - sys.accuracy) * 100;
+            const brierDrop = sys.brier_score - blendedModel.brier_score;
             return (
               <div
                 key={key}
@@ -216,41 +238,73 @@ export function TakeawaysTab({
                 }`}
               >
                 <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSystemKey(key)}
-                      className="text-left text-base font-bold text-slate-900 hover:text-[#C28E0E]"
-                    >
-                      {sys.label}
-                    </button>
-                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSystemKey(key)}
+                        className="text-left text-base font-bold text-slate-900 hover:text-[#C28E0E]"
+                      >
+                        {sys.label}
+                      </button>
+                      <p className="text-[10px] font-medium text-slate-500">
+                        {sys.n_games.toLocaleString()} AP-Ranked &amp; Tourney
+                        games
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
                       n={sys.n_games.toLocaleString()}
                     </span>
                   </div>
 
-                  <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                    <div className="rounded-lg bg-slate-50 p-2">
-                      <dt className="text-slate-500">Win Accuracy</dt>
-                      <dd className="mt-0.5 font-mono text-sm font-bold text-slate-900">
-                        {formatPct(sys.accuracy, 1)}
-                      </dd>
+                  <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      <span>Solo → With Hole-Fillers</span>
+                      <span className="text-[#009E73]">Blended Lift</span>
                     </div>
-                    <div
-                      className="rounded-lg bg-slate-50 p-2"
-                      title="Probability Error (Brier score) measures how close pre-game win probabilities are to actual outcomes. Lower is better (0.00 = perfect, 0.25 = coin flip)."
-                    >
-                      <dt className="cursor-help border-b border-dotted border-slate-400 text-slate-500">
-                        Prob. Error
-                      </dt>
-                      <dd className="mt-0.5 font-mono text-sm font-bold text-slate-900">
-                        {sys.brier_score.toFixed(4)}
-                      </dd>
+
+                    <div className="mt-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-600">Accuracy</span>
+                        <div className="flex items-center gap-1.5 font-mono">
+                          <span className="text-slate-500">
+                            {formatPct(sys.accuracy, 1)}
+                          </span>
+                          <span className="text-slate-400">→</span>
+                          <span className="font-bold text-slate-900">
+                            {formatPct(blendedModel.accuracy, 1)}
+                          </span>
+                          <span className="rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-bold text-[#009E73]">
+                            +{accLiftPts.toFixed(1)} pts
+                          </span>
+                        </div>
+                      </div>
+
+                      <div
+                        className="flex items-center justify-between gap-2"
+                        title="Probability Error (Brier score) measures how close pre-game win probabilities are to actual outcomes. Lower is better (0.00 = perfect, 0.25 = coin flip)."
+                      >
+                        <span className="cursor-help border-b border-dotted border-slate-400 text-slate-600">
+                          Prob. Error
+                        </span>
+                        <div className="flex items-center gap-1.5 font-mono">
+                          <span className="text-slate-500">
+                            {sys.brier_score.toFixed(4)}
+                          </span>
+                          <span className="text-slate-400">→</span>
+                          <span className="font-bold text-slate-900">
+                            {blendedModel.brier_score.toFixed(4)}
+                          </span>
+                          <span className="rounded bg-emerald-100 px-1 py-0.5 text-[10px] font-bold text-[#009E73]">
+                            -{brierDrop.toFixed(4)}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                  </dl>
+                  </div>
 
                   <p className="mt-2.5 text-xs text-slate-600">
-                    Missed{" "}
+                    Solo missed{" "}
                     <span className="font-semibold text-[#D55E00]">
                       {sys.n_upsets} upsets
                     </span>{" "}
@@ -426,88 +480,85 @@ export function TakeawaysTab({
             Contextual &amp; Roster Balance (Not Just Raw Stats)
           </h3>
           <p className="mt-1 text-xs text-slate-600">
-            Box-score totals miss how scoring is distributed, how teams handle
-            pressure away from home, and when roster continuity matters most.
+            Three plain-English lessons on what actually separates winning teams
+            before tip-off.
           </p>
         </div>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          {/* Card 1: Bench Depth vs. Star Share */}
+          {/* Card 1: Balanced scoring beats extremes */}
           <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#0072B2]">
                 Scoring Balance · n={starTest.n_games} NCAA Games
               </p>
               <h4 className="mt-1 text-base font-bold text-slate-900">
-                Bench Depth vs. Star Share
+                Balanced scoring beats extremes
               </h4>
               <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                High bench share is{" "}
+                A high-scoring bench isn&rsquo;t automatically better if a team
+                lacks a reliable closer—and &ldquo;one-star&rdquo; teams
+                don&rsquo;t automatically lose in March. That star-reliance
+                warning only shows up{" "}
                 <span className="font-semibold text-slate-800">
-                  not automatically better
-                </span>
-                —it can also signal lacking a go-to scorer. Meanwhile, post-hoc
-                &ldquo;too reliant on one star&rdquo; narratives collapse
-                pre-game: in-game hero-ball only spikes after a team falls
-                behind. The real probabilistic edge is{" "}
+                  after a team falls behind
+                </span>{" "}
+                and forces tough shots. Before tip-off,{" "}
                 <span className="font-semibold text-slate-800">
-                  balanced depth + game-to-game consistency
-                </span>
-                .
+                  balanced depth and steady game-to-game play
+                </span>{" "}
+                matter most.
               </p>
 
               <div className="mt-4 grid grid-cols-2 gap-2.5">
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
                   <p className="text-[10px] font-semibold uppercase text-slate-500">
-                    Pre-Game Top-1
+                    Before Tip-Off
                   </p>
                   <p className="mt-1 font-mono text-base font-bold text-slate-900">
                     r = {starTest.pregame_top1_diff_corr_with_win.toFixed(2)}
                   </p>
                   <p className="mt-0.5 text-[11px] text-slate-600">
-                    ({starTest.pregame_top1_diff_corr_with_win.toFixed(3)})
-                    Near-zero signal pre-tip.
+                    Top scorer&rsquo;s share tells us almost nothing pre-game.
                   </p>
                 </div>
                 <div className="rounded-lg border border-amber-200 bg-[#FFFBEB] p-2.5">
                   <p className="text-[10px] font-semibold uppercase text-amber-800">
-                    In-Game Top-1
+                    During the Game
                   </p>
                   <p className="mt-1 font-mono text-base font-bold text-[#D55E00]">
                     r = {starTest.ingame_top1_diff_corr_with_win.toFixed(2)}
                   </p>
                   <p className="mt-0.5 text-[11px] text-slate-700">
-                    ({starTest.ingame_top1_diff_corr_with_win.toFixed(3)})
-                    Post-hoc box-score mirage.
+                    Only spikes when trailing teams force hero ball.
                   </p>
                 </div>
               </div>
             </div>
 
             <div className="mt-4 rounded-lg bg-slate-50 p-2.5 text-[11px] text-slate-700">
-              <span className="font-semibold">Leakage-Free Delta:</span>{" "}
+              <span className="font-semibold">Bottom Line:</span> We only use
+              pre-game roster stats, never in-game box scores (gap:{" "}
               <span className="font-mono font-bold">
                 +{starTest.abs_corr_delta_ingame_minus_pregame.toFixed(3)}
-              </span>{" "}
-              (95% CI [{starTest.abs_corr_delta_ci_95[0].toFixed(3)},{" "}
-              {starTest.abs_corr_delta_ci_95[1].toFixed(3)}]).
+              </span>
+              ).
             </div>
           </div>
 
-          {/* Card 2: Close-Game Composure & Road/Neutral Poise */}
+          {/* Card 2: Close-game & road composure separate tight matchups */}
           <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#009E73]">
-                Situational Execution
+                Road &amp; Clutch Play
               </p>
               <h4 className="mt-1 text-base font-bold text-slate-900">
-                Close-Game Composure &amp; Road/Neutral Poise
+                Close-game &amp; road composure separate tight matchups
               </h4>
               <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                Home-court blowouts inflate raw efficiency. Tight-game
-                composure (&le; 6 pts) and away/neutral execution separate
-                resilient teams when possessions tighten in conference
-                tournaments and March Madness.
+                Easy home wins inflate season averages. Teams that win away from
+                home and stay steady in games decided by 6 points or fewer
+                handle tournament pressure far better.
               </p>
 
               <dl className="mt-4 space-y-2.5 text-xs">
@@ -517,7 +568,7 @@ export function TakeawaysTab({
                       Road / Neutral Win%
                     </dt>
                     <dd className="text-[11px] text-slate-500">
-                      Solo accuracy across Regular Season &amp; March
+                      Solo accuracy: Regular Season / March
                     </dd>
                   </div>
                   <span className="font-mono font-bold text-[#009E73]">
@@ -527,10 +578,10 @@ export function TakeawaysTab({
                 <div className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
                   <div>
                     <dt className="font-semibold text-slate-900">
-                      Clutch Win% (&le; 6 pts)
+                      Close Games (&le; 6 pts)
                     </dt>
                     <dd className="text-[11px] text-slate-500">
-                      Solo accuracy in Regular Season &amp; March
+                      Solo accuracy: Regular Season / March
                     </dd>
                   </div>
                   <span className="font-mono font-bold text-[#0072B2]">
@@ -541,26 +592,26 @@ export function TakeawaysTab({
             </div>
 
             <div className="mt-4 rounded-lg bg-slate-50 p-2.5 text-[11px] text-slate-700">
-              <span className="font-semibold">Takeaway:</span> Travel-tested
-              execution carries into neutral-site brackets, though single-game
-              variance remains high.
+              <span className="font-semibold">Bottom Line:</span> Winning on the
+              road and in tight finishes translates directly to neutral-site
+              brackets.
             </div>
           </div>
 
-          {/* Card 3: Homegrown Returning vs. Transfer Portal */}
+          {/* Card 3: Returning players help early; transfers catch up by March */}
           <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#C28E0E]">
-                Roster Continuity Arc
+                Roster Experience
               </p>
               <h4 className="mt-1 text-base font-bold text-slate-900">
-                Homegrown Returning vs. Transfer Portal
+                Returning players help early; transfers catch up by March
               </h4>
               <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                Roster construction shifts value across the calendar. Returning
-                chemistry leads early in the Regular Season, while
-                transfer-heavy rosters gel over 30+ games and catch up by March
-                Madness.
+                Teams with returning players start faster in November because
+                their chemistry is already built. By March Madness,
+                transfer-heavy rosters have played 30+ games together and catch
+                right up.
               </p>
 
               <div className="mt-4 space-y-2.5 text-xs">
@@ -570,12 +621,12 @@ export function TakeawaysTab({
                       Regular Season (n=16,332)
                     </span>
                     <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
-                      Chemistry Edge
+                      Returning Edge
                     </span>
                   </div>
                   <p className="mt-1 font-mono text-slate-700">
-                    Homegrown <span className="font-bold">61.0%</span> vs.
-                    Transfer <span className="font-bold">54.1%</span>
+                    Returning <span className="font-bold">61.0%</span> vs.
+                    Transfers <span className="font-bold">54.1%</span>
                   </p>
                 </div>
 
@@ -585,21 +636,21 @@ export function TakeawaysTab({
                       March Madness (n=524)
                     </span>
                     <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
-                      Portal Catch-Up
+                      Transfers Catch Up
                     </span>
                   </div>
                   <p className="mt-1 font-mono text-slate-700">
-                    Transfer <span className="font-bold">56.1%</span> vs.
-                    Homegrown <span className="font-bold">50.6%</span>
+                    Transfers <span className="font-bold">56.1%</span> vs.
+                    Returning <span className="font-bold">50.6%</span>
                   </p>
                 </div>
               </div>
             </div>
 
             <div className="mt-4 rounded-lg bg-slate-50 p-2.5 text-[11px] text-slate-700">
-              <span className="font-semibold">Takeaway:</span> Early-season
-              continuity edges do not automatically persist into single-elimination
-              tournaments once transfers settle into roles.
+              <span className="font-semibold">Bottom Line:</span> Don&rsquo;t
+              penalize transfer-heavy rosters in March—they&rsquo;ve had all
+              season to gel.
             </div>
           </div>
         </div>
