@@ -1,4 +1,4 @@
-"""Unit tests for 10-ingredient simplex Ranking Lab in src/ranking_lab.py."""
+"""Unit tests for 20-ingredient simplex Ranking Lab in src/ranking_lab.py."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ def test_compute_walkforward_win_pct_zero_leakage() -> None:
     assert vals[0] is None
     assert vals[1] == pytest.approx(1.0, abs=1e-12)
     assert vals[2] == pytest.approx(0.5, abs=1e-12)
-    assert len(INGREDIENT_KEYS) == N_INGREDIENTS == 10
+    assert len(INGREDIENT_KEYS) == N_INGREDIENTS == 20
 
 
 def test_round_simplex_weights_exact_sum() -> None:
