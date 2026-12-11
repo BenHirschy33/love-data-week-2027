@@ -37,9 +37,15 @@ const CONTEXT_OPTIONS: {
   optimalPresetId: string;
 }[] = [
   {
+    id: "full_season",
+    label: "Full Season (Reg + Tourneys)",
+    subtitle: "2024–2026 Regular Season AP-Ranked + Tourneys (n=2,909)",
+    optimalPresetId: "overall_all_in",
+  },
+  {
     id: "regular_season",
-    label: "Regular Season",
-    subtitle: "2024–2026 D1 Regular Season (n=1,906)",
+    label: "Regular Season (AP-Ranked)",
+    subtitle: "2024–2026 AP-Ranked Regular Season (n=1,906)",
     optimalPresetId: "overall_all_in",
   },
   {
@@ -106,9 +112,18 @@ const PRESET_ORDER_BY_CONTEXT: Record<RankingContextId, string[]> = {
     "intangibles_only",
     "equal_weights",
   ],
+  full_season: [
+    "overall_all_in",
+    "official_only",
+    "stats_only",
+    "intangibles_only",
+    "equal_weights",
+  ],
 };
 
-const DEFAULT_CONTEXT: RankingContextId = "regular_season";
+const DEFAULT_CONTEXT: RankingContextId = "full_season";
+const DEFAULT_PRESET_CONTEXT: Exclude<RankingContextId, "full_season"> =
+  "regular_season";
 const DEFAULT_PRESET_ID = "overall_all_in";
 
 export function RankingLab({
@@ -117,7 +132,7 @@ export function RankingLab({
   onChangeWeights,
 }: RankingLabProps) {
   const defaultWeights = presetWeightsToPercent(
-    rankingLabData.presets[DEFAULT_CONTEXT][DEFAULT_PRESET_ID].weights
+    rankingLabData.presets[DEFAULT_PRESET_CONTEXT][DEFAULT_PRESET_ID].weights
   );
 
   const [internalWeights, setInternalWeights] =
@@ -199,7 +214,9 @@ export function RankingLab({
     );
   }, [contextId, activeWeights, logitScale]);
 
-  const contextPresets = rankingLabData.presets[contextId];
+  const presetContextId =
+    contextId === "full_season" ? "regular_season" : contextId;
+  const contextPresets = rankingLabData.presets[presetContextId];
   const presetOrder = PRESET_ORDER_BY_CONTEXT[contextId];
 
   const comparisonChartOption = useMemo<EChartsOption>(() => {

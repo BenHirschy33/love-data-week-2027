@@ -100,6 +100,16 @@ test.describe("NCAAW 4-Tab Ranking & Bracket Lab App", () => {
         })
       ).toBeVisible();
 
+      // Context switcher: Full Season (Reg + Tourneys) is default (n=2,909), Regular Season (AP-Ranked) shows n=1,906
+      await expect(
+        page.getByRole("button", { name: "Full Season (Reg + Tourneys)", exact: true })
+      ).toBeVisible();
+      await expect(page.getByText("n=2,909", { exact: true })).toBeVisible();
+      await page
+        .getByRole("button", { name: "Regular Season (AP-Ranked)", exact: true })
+        .click();
+      await expect(page.getByText("n=1,906", { exact: true })).toBeVisible();
+
       // Context switcher: Conference Tournaments -> breakdown visible
       await page
         .getByRole("button", { name: "Conference Tournaments", exact: true })

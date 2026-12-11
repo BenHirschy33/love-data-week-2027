@@ -177,7 +177,8 @@ export interface IngredientMeta {
 export type RankingContextId =
   | "regular_season"
   | "conference_tournaments"
-  | "march_madness";
+  | "march_madness"
+  | "full_season";
 
 export type EvalGameContextCode = "rs" | "ct" | "mm";
 
@@ -286,7 +287,10 @@ export interface RankingLabContract {
     hca_coef: number;
   };
   ingredients: IngredientMeta[];
-  presets: Record<RankingContextId, Record<string, RankingPreset>>;
+  presets: Record<
+    Exclude<RankingContextId, "full_season">,
+    Record<string, RankingPreset>
+  >;
   solo_benchmarks: Record<IngredientId, SoloBenchmark>;
   conf_tourney_breakdown: ConfTourneyBreakdownRow[];
   eval_games: EvalGameRow[];
