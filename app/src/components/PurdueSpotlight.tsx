@@ -20,9 +20,13 @@ export function PurdueSpotlight({ embedded = false }: PurdueSpotlightProps = {})
 
   useEffect(() => {
     let active = true;
-    loadPurdueSpotlight().then((data) => {
-      if (active) setSpotlight(data);
-    });
+    loadPurdueSpotlight()
+      .then((data) => {
+        if (active) setSpotlight(data);
+      })
+      .catch(() => {
+        // Error handled gracefully by loading state
+      });
     return () => {
       active = false;
     };

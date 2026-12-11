@@ -353,6 +353,13 @@ export function RankingLab({
     );
   };
 
+  const handleContextChange = (nextContextId: RankingContextId) => {
+    setContextId(nextContextId);
+    if (currentPresetId !== null) {
+      applyWeights(activeWeights, null, "Custom Recipe");
+    }
+  };
+
   const handleReset = () => {
     setLocked(new Set());
     const opt = contextPresets[selectedContext.optimalPresetId];
@@ -374,7 +381,7 @@ export function RankingLab({
       <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-xs font-bold uppercase tracking-widest text-[#C28E0E]">
-            Tab 2 · 20-Ingredient Simplex Lab
+            Tab 2 · 20-Ingredient Recipe Lab
           </p>
           <h2
             id="ranking-lab-heading"
@@ -404,7 +411,7 @@ export function RankingLab({
               <button
                 key={ctx.id}
                 type="button"
-                onClick={() => setContextId(ctx.id)}
+                onClick={() => handleContextChange(ctx.id)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   active
                     ? "bg-white text-slate-900 shadow-sm"
@@ -511,7 +518,7 @@ export function RankingLab({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#C28E0E]">
-                  Live Exact Tree DP Bracket Score (n={bracketEval.nTournaments}{" "}
+                  Live Exact Bracket Score (n={bracketEval.nTournaments}{" "}
                   Tournaments)
                 </span>
                 <span className="font-mono text-[11px] text-amber-900">

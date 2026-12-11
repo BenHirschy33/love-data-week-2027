@@ -48,9 +48,10 @@ export function TakeawaysTab({ onLoadRecipeInLab }: TakeawaysTabProps) {
     const sorted = [...selectedSystem.conference_bias]
       .filter((c) => c.n_team_games >= 15)
       .sort((a, b) => a.bias - b.bias);
-    const mostOvervalued = sorted.slice(0, 5);
-    const mostUndervalued = sorted.slice(-5);
-    const combined = [...mostOvervalued, ...mostUndervalued];
+    const combined =
+      sorted.length <= 10
+        ? sorted
+        : [...sorted.slice(0, 5), ...sorted.slice(-5)];
 
     return {
       tooltip: {

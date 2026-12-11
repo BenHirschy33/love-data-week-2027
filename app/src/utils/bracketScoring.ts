@@ -52,6 +52,7 @@ function evaluateSingleTree(
   // Nodes are ordered bottom-up (leaves first), but sort by node_id to be safe.
   const orderedNodes = [...tree.nodes].sort((a, b) => a.node_id - b.node_id);
   const distByNode = new Map<number, Map<number, number>>();
+  const modalByNode = new Map<number, number>();
 
   let expectedScore = 0;
   let modalScore = 0;
@@ -94,13 +95,25 @@ function evaluateSingleTree(
     const actualProb = curDist.get(node.actual_winner_id) ?? 0;
     expectedScore += actualProb * node.points;
 
+    const leftModal =
+      node.left_child === null
+        ? node.left_team_id
+        : (modalByNode.get(node.left_child) ?? null);
+    const rightModal =
+      node.right_child === null
+        ? node.right_team_id
+        : (modalByNode.get(node.right_child) ?? null);
+
     let modalWinner = -1;
-    let modalWinnerProb = -1;
-    for (const [tid, prob] of curDist) {
-      if (prob > modalWinnerProb || (prob === modalWinnerProb && tid < modalWinner)) {
-        modalWinner = tid;
-        modalWinnerProb = prob;
-      }
+    if (leftModal !== null && rightModal !== null) {
+      const scoreL = teamScores.get(leftModal) ?? 0;
+      const scoreR = teamScores.get(rightModal) ?? 0;
+      modalWinner = scoreL >= scoreR ? leftModal : rightModal;
+    } else {
+      modalWinner = leftModal ?? rightModal ?? -1;
+    }
+    if (modalWinner !== -1) {
+      modalByNode.set(node.node_id, modalWinner);
     }
 
     const isHit = modalWinner === node.actual_winner_id;
@@ -117,17 +130,7 @@ function evaluateSingleTree(
 
   const rootDist = distByNode.get(tree.root_node_id);
   const championProb = rootDist?.get(tree.champion_team_id) ?? 0;
-
-  let modalChamp = -1;
-  let modalChampProb = -1;
-  if (rootDist) {
-    for (const [tid, prob] of rootDist) {
-      if (prob > modalChampProb || (prob === modalChampProb && tid < modalChamp)) {
-        modalChamp = tid;
-        modalChampProb = prob;
-      }
-    }
-  }
+  const modalChamp = modalByNode.get(tree.root_node_id) ?? -1;
 
   return {
     season: tree.season,

@@ -79,13 +79,15 @@ export function MispricingExplorer({
 
   useEffect(() => {
     let active = true;
-    Promise.all([loadTeamSeasons(), loadNotableGames()]).then(
-      ([tsData, ngData]) => {
+    Promise.all([loadTeamSeasons(), loadNotableGames()])
+      .then(([tsData, ngData]) => {
         if (!active) return;
         setTeams(tsData.teams);
         setNotableGames(ngData.games);
-      }
-    );
+      })
+      .catch(() => {
+        // Error handled gracefully by empty state
+      });
     return () => {
       active = false;
     };

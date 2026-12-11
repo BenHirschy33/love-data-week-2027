@@ -43,15 +43,20 @@ function hydrateTeamSeasonRecord(
  */
 export function loadTeamSeasons(): Promise<TeamSeasonsContract> {
   if (!teamSeasonsPromise) {
-    teamSeasonsPromise = import("@data/team_seasons.json").then((mod) => {
-      const raw = (mod.default ?? mod) as unknown as TeamSeasonsContract;
-      return {
-        ...raw,
-        teams: raw.teams.map((t) =>
-          hydrateTeamSeasonRecord(t, raw.ingredient_order)
-        ),
-      };
-    });
+    teamSeasonsPromise = import("@data/team_seasons.json")
+      .then((mod) => {
+        const raw = (mod.default ?? mod) as unknown as TeamSeasonsContract;
+        return {
+          ...raw,
+          teams: raw.teams.map((t) =>
+            hydrateTeamSeasonRecord(t, raw.ingredient_order)
+          ),
+        };
+      })
+      .catch((err) => {
+        teamSeasonsPromise = null;
+        throw err;
+      });
   }
   return teamSeasonsPromise;
 }
@@ -61,9 +66,14 @@ export function loadTeamSeasons(): Promise<TeamSeasonsContract> {
  */
 export function loadNotableGames(): Promise<NotableGamesContract> {
   if (!notableGamesPromise) {
-    notableGamesPromise = import("@data/notable_games.json").then((mod) => {
-      return (mod.default ?? mod) as unknown as NotableGamesContract;
-    });
+    notableGamesPromise = import("@data/notable_games.json")
+      .then((mod) => {
+        return (mod.default ?? mod) as unknown as NotableGamesContract;
+      })
+      .catch((err) => {
+        notableGamesPromise = null;
+        throw err;
+      });
   }
   return notableGamesPromise;
 }
@@ -73,11 +83,14 @@ export function loadNotableGames(): Promise<NotableGamesContract> {
  */
 export function loadPurdueSpotlight(): Promise<PurdueSpotlightContract> {
   if (!purdueSpotlightPromise) {
-    purdueSpotlightPromise = import("@data/purdue_spotlight.json").then(
-      (mod) => {
+    purdueSpotlightPromise = import("@data/purdue_spotlight.json")
+      .then((mod) => {
         return (mod.default ?? mod) as unknown as PurdueSpotlightContract;
-      }
-    );
+      })
+      .catch((err) => {
+        purdueSpotlightPromise = null;
+        throw err;
+      });
   }
   return purdueSpotlightPromise;
 }

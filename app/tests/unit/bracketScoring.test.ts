@@ -28,7 +28,11 @@ describe("evaluateBracketTrees", () => {
 
     expect(bestRes.nTournaments).toBe(8);
     expect(bestRes.perSeason).toHaveLength(8);
-    expect(bestRes.avgBracketScore).toBeGreaterThan(1000);
+    expect(bestRes.avgBracketScore).toBeCloseTo(
+      rankingLabData.presets.march_madness.best_bracket_score.metrics
+        .mean_modal_espn_score ?? 1167.5,
+      1
+    );
     expect(bestRes.avgBracketScore).toBeLessThanOrEqual(1920);
     expect(bestRes.expectedBracketPoints).toBeGreaterThan(900);
     expect(bestRes.expectedBracketPoints).toBeGreaterThan(

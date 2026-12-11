@@ -67,11 +67,11 @@ export function TabShell({
               <span className="font-bold text-slate-900">{recipeLabel}</span>
             </div>
             <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-700">
-              <span>Official {totals.official.toFixed(0)}%</span>
+              <span>Official {totals.official.toFixed(1)}%</span>
               <span className="text-slate-400">·</span>
-              <span>Stats {totals.stats.toFixed(0)}%</span>
+              <span>Stats {totals.stats.toFixed(1)}%</span>
               <span className="text-slate-400">·</span>
-              <span>Intangibles {totals.intangibles.toFixed(0)}%</span>
+              <span>Intangibles {totals.intangibles.toFixed(1)}%</span>
             </div>
             {activeTab !== "lab" && (
               <button
