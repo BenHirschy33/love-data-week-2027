@@ -467,34 +467,52 @@ def optimize_bracket_objectives(
             w_c_k = w_eq.copy()
             c_k_score = -1e9
             for j in range(wf_iters):
-                cand = (
-                    rng.dirichlet(np.full(N_INGREDIENTS, 0.5))
-                    if j % 2 == 0
-                    else np.clip(w_b_k + rng.normal(0.0, 0.1, size=N_INGREDIENTS), 0.0, None)
-                )
-                s = float(np.sum(cand))
-                cand = cand / s if s > 0 else w_eq
-                ev = evaluate_all_brackets_exact_dp(train_trees, cand, logit_scale=logit_scale)
-                sb = float(ev["mean_expected_espn_score"])
-                sc = float(
-                    np.mean([math.log(max(r["champion_prob"], 1e-6)) for r in ev["per_season"]])
-                )
+                if j % 2 == 0:
+                    cand_b = rng.dirichlet(np.full(N_INGREDIENTS, 0.5))
+                    cand_c = cand_b
+                else:
+                    cand_b = np.clip(w_b_k + rng.normal(0.0, 0.1, size=N_INGREDIENTS), 0.0, None)
+                    sb_sum = float(np.sum(cand_b))
+                    cand_b = cand_b / sb_sum if sb_sum > 0 else w_eq
+
+                    cand_c = np.clip(w_c_k + rng.normal(0.0, 0.1, size=N_INGREDIENTS), 0.0, None)
+                    sc_sum = float(np.sum(cand_c))
+                    cand_c = cand_c / sc_sum if sc_sum > 0 else w_eq
+
+                ev_b = evaluate_all_brackets_exact_dp(train_trees, cand_b, logit_scale=logit_scale)
+                sb = float(ev_b["mean_expected_espn_score"])
                 if sb > b_k_score:
                     b_k_score = sb
-                    w_b_k = cand.copy()
+                    w_b_k = cand_b.copy()
+
+                ev_c = (
+                    ev_b
+                    if cand_c is cand_b
+                    else evaluate_all_brackets_exact_dp(
+                        train_trees, cand_c, logit_scale=logit_scale
+                    )
+                )
+                sc = float(
+                    np.mean([math.log(max(r["champion_prob"], 1e-6)) for r in ev_c["per_season"]])
+                )
                 if sc > c_k_score:
                     c_k_score = sc
-                    w_c_k = cand.copy()
+                    w_c_k = cand_c.copy()
 
         wf_b_seasons.append(evaluate_bracket_exact_dp(target_tree, w_b_k, logit_scale=logit_scale))
         wf_c_seasons.append(evaluate_bracket_exact_dp(target_tree, w_c_k, logit_scale=logit_scale))
 
-    dp_b_full = evaluate_all_brackets_exact_dp(compiled_trees, best_b_w, logit_scale=logit_scale)
-    dp_c_full = evaluate_all_brackets_exact_dp(compiled_trees, best_c_w, logit_scale=logit_scale)
+    rounded_b_dict = _round_weights_dict(best_b_w)
+    rounded_c_dict = _round_weights_dict(best_c_w)
+    w_b_eval = np.array([rounded_b_dict[k] for k in INGREDIENT_ORDER], dtype=np.float64)
+    w_c_eval = np.array([rounded_c_dict[k] for k in INGREDIENT_ORDER], dtype=np.float64)
+
+    dp_b_full = evaluate_all_brackets_exact_dp(compiled_trees, w_b_eval, logit_scale=logit_scale)
+    dp_c_full = evaluate_all_brackets_exact_dp(compiled_trees, w_c_eval, logit_scale=logit_scale)
 
     # Monte Carlo common-random-numbers summary for best_bracket_score
     mc_b_per_season = [
-        simulate_bracket_monte_carlo(t, best_b_w, u_common[:, : t.n_nodes], logit_scale=logit_scale)
+        simulate_bracket_monte_carlo(t, w_b_eval, u_common[:, : t.n_nodes], logit_scale=logit_scale)
         for t in compiled_trees
     ]
     mc_mean = round(float(np.mean([r["mean_espn_score"] for r in mc_b_per_season])), 2)
@@ -506,7 +524,7 @@ def optimize_bracket_objectives(
                 "Simplex weights optimized via Exact Tree DP & Monte Carlo CRN "
                 "to maximize expected ESPN bracket score (out of 1,920)."
             ),
-            "weights": _round_weights_dict(best_b_w),
+            "weights": rounded_b_dict,
             "metrics": {
                 **dp_b_full,
                 "mc_mean_espn_score": mc_mean,
@@ -535,7 +553,7 @@ def optimize_bracket_objectives(
                 "Simplex weights optimized to maximize reach probability assigned "
                 "to the actual National Champion across all 8 NCAA Tournaments."
             ),
-            "weights": _round_weights_dict(best_c_w),
+            "weights": rounded_c_dict,
             "metrics": dp_c_full,
             "walkforward_metrics": {
                 "n_tournaments": len(wf_c_seasons),

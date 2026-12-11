@@ -144,6 +144,24 @@ def test_topological_bracket_tree_and_zero_leakage() -> None:
     assert z_team1[1] > 0.0
 
 
+def test_uncentered_signals_preserve_pairwise_diffs() -> None:
+    games_df, sigs_df = _make_synthetic_bracket_68()
+    # Set realistic uncentered magnitudes: elo_rating ~1500-1800, off_eff ~95-115
+    sigs_uncentered = sigs_df.with_columns(
+        (pl.lit(1500.0) + (pl.lit(68) - pl.col("team_id")) * 5.0).alias("elo_rating"),
+        (pl.lit(95.0) + (pl.lit(68) - pl.col("team_id")) * 0.4).alias("off_eff"),
+    )
+    scales = np.ones(N_INGREDIENTS, dtype=np.float64)
+    scales[3] = 100.0  # elo_rating std
+    scales[5] = 8.0  # off_eff std
+    tree = build_season_bracket_tree(2024, games_df, sigs_uncentered, scales=scales)
+    compiled = compile_bracket_tree(tree)
+    i1 = compiled.team_ids.index(1)
+    i2 = compiled.team_ids.index(2)
+    assert compiled.pairwise_d[i1, i2, 3] > 0.0
+    assert compiled.pairwise_d[i1, i2, 5] > 0.0
+
+
 def test_exact_dp_vs_monte_carlo_convergence() -> None:
     games_df, sigs_df = _make_synthetic_bracket_68()
     scales = np.full(N_INGREDIENTS, 20.0, dtype=np.float64)

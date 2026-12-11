@@ -164,6 +164,7 @@ def _extract_season_pre_tourney_vectors(
             for k in INGREDIENT_ORDER
         }
 
+    fallback_vec = np.array([RAW_SIGNAL_FALLBACKS[k] for k in INGREDIENT_ORDER], dtype=np.float64)
     out: dict[int, dict[str, Any]] = {}
     for tid, meta in sorted(participants.items()):
         raw_map = sig_by_team.get(tid, dict(RAW_SIGNAL_FALLBACKS))
@@ -174,8 +175,10 @@ def _extract_season_pre_tourney_vectors(
             raw_map["ap_seed_prior"] = float(17 - seed_val)
 
         raw_vec = np.array([raw_map.get(k, RAW_SIGNAL_FALLBACKS[k]) for k in INGREDIENT_ORDER])
+        # Center around league fallback before clipping so uncentered scales (Elo~1500, AdjO~95)
+        # do not saturate to +/-6.0 and zero out pairwise differences.
         z_vec = np.clip(
-            np.nan_to_num(raw_vec / scales, nan=0.0, posinf=6.0, neginf=-6.0),
+            np.nan_to_num((raw_vec - fallback_vec) / scales, nan=0.0, posinf=6.0, neginf=-6.0),
             -6.0,
             6.0,
         )
