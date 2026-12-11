@@ -113,6 +113,12 @@ describe("MispricingExplorer", () => {
     expect(profile).toHaveTextContent("Transfer");
     expect(profile).toHaveTextContent("Bench Share");
     expect(profile).toHaveTextContent("Top-1 Scorer Share");
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("purdue-spotlight-section")
+      ).toHaveTextContent(/2026 Purdue Record/i);
+    });
   });
 
   it("jumps to 2026 Big Ten Purdue Boilermakers and renders inline PurdueSpotlight on Purdue quick-pick click", async () => {
@@ -182,13 +188,23 @@ describe("MispricingExplorer", () => {
     ).toBeInTheDocument();
   });
 
-  it("responds to purdueJumpSignal increments from parent", async () => {
-    const { rerender } = await renderLoadedExplorer({ purdueJumpSignal: 0 });
+  it("responds to purdueJumpSignal increments from parent and notifies handler", async () => {
+    const onHandled = vi.fn();
+    const { rerender } = await renderLoadedExplorer({
+      purdueJumpSignal: 0,
+      onPurdueJumpHandled: onHandled,
+    });
     expect(
       screen.queryByTestId("purdue-spotlight-section")
     ).not.toBeInTheDocument();
 
-    rerender(<MispricingExplorer purdueJumpSignal={1} />);
+    rerender(
+      <MispricingExplorer
+        purdueJumpSignal={1}
+        onPurdueJumpHandled={onHandled}
+      />
+    );
+    expect(onHandled).toHaveBeenCalledTimes(1);
     expect(
       (screen.getByLabelText(/2\. Conference/i) as HTMLSelectElement).value
     ).toBe("Big Ten");

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { EChartsOption } from "echarts";
 import { summaryDiagnosticsData } from "../data/contracts";
 import type { BlindSpotSystemKey, IngredientId, WeightMap } from "../types/data";
-import { formatPct } from "../utils/analytics";
+import { escapeHtml, formatPct } from "../utils/analytics";
 import { presetWeightsToPercent } from "../utils/rankingEngine";
 import { EChart } from "./EChart";
 
@@ -68,7 +68,7 @@ export function TakeawaysTab({
           if (!item) return "";
           const pts = (item.bias * 100).toFixed(1);
           const sign = item.bias >= 0 ? "+" : "";
-          return `<strong>${item.conference_name}</strong><br/>Win-Rate Bias: ${sign}${pts} pts<br/>Actual: ${(item.actual_win_rate * 100).toFixed(1)}% vs Expected: ${(item.expected_win_rate * 100).toFixed(1)}%<br/>Sample: ${item.n_team_games} team-games`;
+          return `<strong>${escapeHtml(item.conference_name)}</strong><br/>Win-Rate Bias: ${sign}${pts} pts<br/>Actual: ${(item.actual_win_rate * 100).toFixed(1)}% vs Expected: ${(item.expected_win_rate * 100).toFixed(1)}%<br/>Sample: ${item.n_team_games} team-games`;
         },
       },
       grid: { left: 130, right: 28, top: 16, bottom: 32 },

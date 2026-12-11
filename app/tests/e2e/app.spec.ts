@@ -65,6 +65,10 @@ test.describe("NCAAW 4-Tab Ranking & Bracket Lab App", () => {
       ).toBeVisible();
       await expect(page.getByLabel(/2\. Conference/i)).toHaveValue("Big Ten");
       await expect(page.getByTestId("purdue-spotlight-section")).toBeVisible();
+      // Switching to Tab 2 and back to Tab 3 does not replay the Tab 1 Purdue jump
+      await page.getByRole("tab", { name: /^2\./ }).click();
+      await page.getByRole("tab", { name: /^3\./ }).click();
+      await expect(page.getByLabel(/2\. Conference/i)).toHaveValue("ALL");
       await assertNoOverflow();
 
       // Return to Tab 1 and click "Load Hole-Filling Recipe in Lab ->" -> switches to Tab 2
@@ -135,6 +139,9 @@ test.describe("NCAAW 4-Tab Ranking & Bracket Lab App", () => {
       // Tab 4: Matchup Simulator (Filterable Notable Games + 20-Signal Attribution)
       await page.getByRole("tab", { name: /^4\./ }).click();
       await expect(page.getByTestId("notable-games-selector")).toBeVisible();
+      await expect(page.getByTestId("attribution-table")).not.toContainText(
+        "undefined"
+      );
       await page.getByRole("button", { name: "Biggest Upsets" }).click();
       const gameSelect = page.getByLabel(/Select a Notable Historical Game/i);
       const secondOptionVal = await gameSelect

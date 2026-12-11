@@ -412,7 +412,7 @@ export function rankTeamsWithWeights(
         baselineRank = apRank ?? customRank;
       } else if (mode === "ncaa_tournament") {
         baselineRank =
-          team.ncaa_seed !== null ? (team.ncaa_seed - 1) * 4 + 2 : customRank;
+          team.ncaa_seed != null ? (team.ncaa_seed - 1) * 4 + 2 : customRank;
       } else {
         baselineRank = team.win_pct_rank ?? customRank;
       }

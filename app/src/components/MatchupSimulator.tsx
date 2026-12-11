@@ -80,15 +80,11 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
     };
   }, []);
 
-  const GHOST_TEAM_RE = /^Team\s+\d+$/i;
   const teamPool = useMemo(
     () =>
-      rawTeams
-        .filter((t) => !GHOST_TEAM_RE.test(t.team_name.trim()))
-        .sort(
-          (a, b) =>
-            b.season - a.season || a.team_name.localeCompare(b.team_name)
-        ),
+      [...rawTeams].sort(
+        (a, b) => b.season - a.season || a.team_name.localeCompare(b.team_name)
+      ),
     [rawTeams]
   );
 
@@ -156,28 +152,37 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
     ];
     const present = new Set(
       notableGames
-        .filter((g) => g.is_ncaa_tournament && g.round_label)
+        .filter(
+          (g) =>
+            g.is_ncaa_tournament &&
+            g.round_label &&
+            (notableSeason === "all" || g.season === notableSeason)
+        )
         .map((g) => g.round_label)
     );
     return ["ALL", ...order.filter((r) => present.has(r))];
-  }, [notableGames]);
+  }, [notableGames, notableSeason]);
+
+  const effectiveNotableRound = marchMadnessRounds.includes(notableRound)
+    ? notableRound
+    : "ALL";
 
   const filteredNotableGames = useMemo(
     () =>
       filterNotableGamesList(notableGames, {
         category: notableCategory,
         season: notableSeason,
-        round: notableRound,
+        round: effectiveNotableRound,
       }),
-    [notableGames, notableCategory, notableSeason, notableRound]
+    [notableGames, notableCategory, notableSeason, effectiveNotableRound]
   );
 
   const selectedNotableGame = useMemo(
     () =>
       selectedGameId !== null
-        ? notableGames.find((g) => g.game_id === selectedGameId) ?? null
+        ? filteredNotableGames.find((g) => g.game_id === selectedGameId) ?? null
         : null,
-    [notableGames, selectedGameId]
+    [filteredNotableGames, selectedGameId]
   );
 
   const fourSystems = useMemo(() => {
@@ -298,7 +303,13 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
               <button
                 key={pill.id}
                 type="button"
-                onClick={() => setNotableCategory(pill.id)}
+                onClick={() => {
+                  setNotableCategory(pill.id);
+                  if (pill.id !== "march_madness") {
+                    setNotableRound("ALL");
+                  }
+                  setSelectedGameId(null);
+                }}
                 className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
                   notableCategory === pill.id
                     ? "bg-[#0F172A] text-white"
@@ -313,11 +324,12 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
           <select
             aria-label="Notable Games Season"
             value={String(notableSeason)}
-            onChange={(e) =>
+            onChange={(e) => {
               setNotableSeason(
                 e.target.value === "all" ? "all" : Number(e.target.value)
-              )
-            }
+              );
+              setSelectedGameId(null);
+            }}
             className="rounded-md border border-slate-300 bg-[#FAFAF7] px-2.5 py-1 text-xs text-slate-900"
           >
             <option value="all">All Seasons (2018–2026)</option>
@@ -331,8 +343,11 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
           {notableCategory === "march_madness" && (
             <select
               aria-label="March Madness Round"
-              value={notableRound}
-              onChange={(e) => setNotableRound(e.target.value)}
+              value={effectiveNotableRound}
+              onChange={(e) => {
+                setNotableRound(e.target.value);
+                setSelectedGameId(null);
+              }}
               className="rounded-md border border-slate-300 bg-[#FAFAF7] px-2.5 py-1 text-xs text-slate-900"
             >
               {marchMadnessRounds.map((rd) => (
@@ -371,58 +386,64 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
         {/* Actual Historical Final Score & Pre-Game Picks */}
         {selectedNotableGame && (() => {
           const homeWon = didHomeWinNotableGame(selectedNotableGame);
-          const activeRecipeProb = selectedGameResolved
+          const useActiveRecipeCard =
+            selectedGameResolved && selectedNotableGame.is_ncaa_tournament;
+          const activeRecipeProb = useActiveRecipeCard
             ? (fourSystems.find((s) => s.id === "active_recipe")?.teamAWinProb ??
               null)
             : null;
-          const pickers: Array<{
+          const evaluatePick = (
+            homeProb: number | null
+          ): "win" | "loss" | "tossup" | "unavailable" => {
+            if (homeProb == null || !Number.isFinite(homeProb)) {
+              return "unavailable";
+            }
+            if (homeProb === 0.5) {
+              return "tossup";
+            }
+            return (homeProb > 0.5) === homeWon ? "win" : "loss";
+          };
+
+          const rawPickers: Array<{
             label: string;
             homeProb: number | null;
-            correct: boolean | null;
             highlight: boolean;
           }> = [
             {
-              label: selectedGameResolved
+              label: useActiveRecipeCard
                 ? "Your Active Recipe"
                 : "Logged Hybrid Model",
-              homeProb: selectedGameResolved
+              homeProb: useActiveRecipeCard
                 ? activeRecipeProb
                 : selectedNotableGame.hybrid_roster_home_prob,
-              correct: selectedGameResolved
-                ? activeRecipeProb !== null
-                  ? (activeRecipeProb >= 0.5) === homeWon
-                  : null
-                : (selectedNotableGame.hybrid_roster_home_prob >= 0.5) === homeWon,
               highlight: true,
             },
             {
               label: "AP / Seed",
               homeProb: selectedNotableGame.ap_seed_home_prob,
-              correct:
-                (selectedNotableGame.ap_seed_home_prob >= 0.5) === homeWon,
               highlight: false,
             },
             {
               label: "NET / WAB",
               homeProb: selectedNotableGame.net_wab_home_prob,
-              correct:
-                (selectedNotableGame.net_wab_home_prob >= 0.5) === homeWon,
               highlight: false,
             },
             {
               label: "NCAA RPI",
               homeProb: selectedNotableGame.ncaa_rpi_home_prob,
-              correct:
-                (selectedNotableGame.ncaa_rpi_home_prob >= 0.5) === homeWon,
               highlight: false,
             },
             {
               label: "Elo",
               homeProb: selectedNotableGame.elo_home_prob,
-              correct: (selectedNotableGame.elo_home_prob >= 0.5) === homeWon,
               highlight: false,
             },
           ];
+
+          const pickers = rawPickers.map((pk) => ({
+            ...pk,
+            status: evaluatePick(pk.homeProb),
+          }));
 
           return (
             <div
@@ -450,11 +471,15 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
                       )
                     </span>
                   </p>
-                  {!selectedGameResolved && (
+                  {!selectedGameResolved ? (
                     <p className="mt-1 text-xs text-amber-900">
-                      Non-D1 or unrostered opponent lacks a 20-signal team-season profile; showing logged pre-game probabilities without updating the Team A / B comparator below.
+                      Non-D1 or unrostered opponent lacks a 20-signal team-season profile; showing logged tip-off pre-game probabilities without updating the Team A / B comparator below.
                     </p>
-                  )}
+                  ) : !selectedNotableGame.is_ncaa_tournament ? (
+                    <p className="mt-1 text-xs text-amber-900">
+                      Tip-off pre-game picks above use date-accurate game logs; the interactive Team A / B comparator below replays this matchup using pre-NCAA-tournament season profiles.
+                    </p>
+                  ) : null}
                 </div>
                 {selectedNotableGame.upset && (
                   <span className="rounded-full bg-[#D55E00]/15 px-2.5 py-0.5 text-xs font-bold text-[#D55E00]">
@@ -476,18 +501,20 @@ export function MatchupSimulator({ activeWeights }: MatchupSimulatorProps) {
                     <p className="font-semibold text-slate-700">{pk.label}</p>
                     <p
                       className={`mt-0.5 font-bold ${
-                        pk.correct === null
-                          ? "text-slate-500"
-                          : pk.correct
-                            ? "text-[#009E73]"
-                            : "text-[#D55E00]"
+                        pk.status === "win"
+                          ? "text-[#009E73]"
+                          : pk.status === "loss"
+                            ? "text-[#D55E00]"
+                            : "text-slate-600"
                       }`}
                     >
-                      {pk.correct === null || pk.homeProb === null
+                      {pk.status === "unavailable" || pk.homeProb === null
                         ? "Unavailable"
-                        : `${pk.correct ? "Picked Winner" : "Missed"} (${formatPct(
-                            pk.homeProb >= 0.5 ? pk.homeProb : 1 - pk.homeProb
-                          )})`}
+                        : pk.status === "tossup"
+                          ? "Toss-up (50.0%)"
+                          : `${pk.status === "win" ? "Picked Winner" : "Missed"} (${formatPct(
+                              pk.homeProb > 0.5 ? pk.homeProb : 1 - pk.homeProb
+                            )})`}
                     </p>
                   </div>
                 ))}

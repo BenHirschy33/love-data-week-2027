@@ -8,7 +8,7 @@ import type {
   RankingContextId,
   WeightMap,
 } from "../types/data";
-import { formatPct } from "../utils/analytics";
+import { escapeHtml, formatPct } from "../utils/analytics";
 import { evaluateBracketTrees } from "../utils/bracketScoring";
 import {
   GROUP_INGREDIENT_IDS,
@@ -267,7 +267,7 @@ export function RankingLab({
         formatter: (params: unknown) => {
           const arr = Array.isArray(params) ? params : [params];
           const p = arr[0] as { name?: string; value?: number } | undefined;
-          return `${p?.name ?? ""}: <strong>${p?.value ?? 0}%</strong> accuracy`;
+          return `${escapeHtml(p?.name ?? "")}: <strong>${p?.value ?? 0}%</strong> accuracy`;
         },
       },
       grid: { left: 165, right: 32, top: 12, bottom: 28 },

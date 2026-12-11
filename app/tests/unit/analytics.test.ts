@@ -1,20 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildSimulatorTeamPoolFromContracts,
   loadNotableGames,
   loadPurdueSpotlight,
   loadTeamSeasons,
+  rankingLabData,
   summaryDiagnosticsData,
+  buildSimulatorTeamPoolFromContracts,
 } from "../../src/data/contracts";
 import {
+  applyBaselineToRankedPool,
   classifyMispricing,
   computeBigTenSosRank,
   computePurdueFourFactorsSummary,
+  escapeHtml,
   filterMatchups,
   filterMispricingTeams,
   getBaselineRank,
+  resolveCanonicalTeamName,
   simulateMatchup,
 } from "../../src/utils/analytics";
+import {
+  presetWeightsToPercent,
+  rankTeamsWithWeights,
+} from "../../src/utils/rankingEngine";
 
 describe("Processed JSON contracts", () => {
   it("loads all 4 committed JSON contracts with expected shapes", async () => {
@@ -168,5 +176,46 @@ describe("Purdue Spotlight analytics", () => {
     expect(classifyMispricing(5)).toBe("undervalued");
     expect(classifyMispricing(-5)).toBe("overvalued");
     expect(classifyMispricing(0)).toBe("fairly_valued");
+  });
+
+  it("re-ranks pool baselines to 1..N_pool for ncaa_tournament and ap_top25", async () => {
+    const teamSeasonsData = await loadTeamSeasons();
+    const weights = presetWeightsToPercent(
+      rankingLabData.presets.regular_season.overall_all_in.weights
+    );
+    const teams2026 = teamSeasonsData.teams.filter((t) => t.season === 2026);
+
+    const tourneyRanked = rankTeamsWithWeights(
+      teams2026,
+      weights,
+      "ncaa_tournament"
+    );
+    const ncaaRpiPool = applyBaselineToRankedPool(
+      tourneyRanked,
+      "ncaa_rpi",
+      "ncaa_tournament"
+    );
+    expect(ncaaRpiPool).toHaveLength(tourneyRanked.length);
+    for (const entry of ncaaRpiPool) {
+      expect(entry.baselineRank).toBeGreaterThanOrEqual(1);
+      expect(entry.baselineRank).toBeLessThanOrEqual(tourneyRanked.length);
+    }
+
+    const apRanked = rankTeamsWithWeights(teams2026, weights, "ap_top25");
+    const winPctPool = applyBaselineToRankedPool(
+      apRanked,
+      "win_pct",
+      "ap_top25"
+    );
+    expect(winPctPool).toHaveLength(apRanked.length);
+    for (const entry of winPctPool) {
+      expect(entry.baselineRank).toBeGreaterThanOrEqual(1);
+      expect(entry.baselineRank).toBeLessThanOrEqual(apRanked.length);
+    }
+
+    expect(resolveCanonicalTeamName("Albany Great Danes")).toBe(
+      "UAlbany Great Danes"
+    );
+    expect(escapeHtml(`A&M <"1">`)).toBe("A&amp;M &lt;&quot;1&quot;&gt;");
   });
 });

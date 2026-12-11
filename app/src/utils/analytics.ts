@@ -4,6 +4,7 @@ import type {
   TeamSeasonRecord,
   ValuationLabel,
 } from "../types/data";
+import type { RankedTeamEntry, RankingMode } from "./rankingEngine";
 
 export type ExplorerMode = "all_d1" | "ap_top25" | "ncaa_tournament";
 export type BaselineSystemId =
@@ -163,6 +164,35 @@ export function simulateMatchup(
 }
 
 /**
+ * Escapes HTML special characters for safe interpolation inside ECharts HTML
+ * tooltip formatters.
+ */
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export const TEAM_NAME_ALIASES: Record<string, string> = {
+  "George Washington Colonials": "George Washington Revolutionaries",
+  "Albany Great Danes": "UAlbany Great Danes",
+  "IUPUI Jaguars": "IU Indianapolis Jaguars",
+  "UMass Minutewomen": "Massachusetts Minutewomen",
+  "New Orleans Privateers": "LSU New Orleans Privateers",
+  "Appalachian State Mountaineers": "App State Mountaineers",
+};
+
+/**
+ * Resolves historical program names to canonical `team_seasons.json` names.
+ */
+export function resolveCanonicalTeamName(rawName: string): string {
+  return TEAM_NAME_ALIASES[rawName] ?? rawName;
+}
+
+/**
  * Returns a team's rank under the selected comparison baseline system.
  */
 export function getBaselineRank(
@@ -196,6 +226,65 @@ export function classifyMispricing(mispricingGap: number): ValuationLabel {
   if (mispricingGap >= 5) return "undervalued";
   if (mispricingGap <= -5) return "overvalued";
   return "fairly_valued";
+}
+
+/**
+ * Applies the selected comparison baseline to ranked pool entries so that
+ * `baselineRank` and `customRank` share the exact `[1..N_pool]` scale per season.
+ */
+export function applyBaselineToRankedPool(
+  entries: RankedTeamEntry[],
+  baseline: BaselineSystemId,
+  pool: RankingMode
+): RankedTeamEntry[] {
+  if (pool === "all_d1" || baseline === "ap_seed") {
+    return entries.map((entry) => {
+      const bRank = getBaselineRank(
+        entry.team,
+        baseline,
+        pool,
+        entry.customRank
+      );
+      const gap = bRank - entry.customRank;
+      return {
+        ...entry,
+        baselineRank: bRank,
+        mispricingGap: gap,
+        valuation: classifyMispricing(gap),
+      };
+    });
+  }
+
+  // Group by season and re-rank within the pool so 1..N_pool matches customRank
+  const bySeason = new Map<number, RankedTeamEntry[]>();
+  for (const entry of entries) {
+    const list = bySeason.get(entry.team.season);
+    if (list) list.push(entry);
+    else bySeason.set(entry.team.season, [entry]);
+  }
+
+  const poolBaselineRank = new Map<RankedTeamEntry, number>();
+  for (const seasonEntries of bySeason.values()) {
+    const sorted = [...seasonEntries].sort((a, b) => {
+      const ra = getBaselineRank(a.team, baseline, pool, a.customRank);
+      const rb = getBaselineRank(b.team, baseline, pool, b.customRank);
+      return ra - rb || a.customRank - b.customRank;
+    });
+    sorted.forEach((entry, idx) => {
+      poolBaselineRank.set(entry, idx + 1);
+    });
+  }
+
+  return entries.map((entry) => {
+    const bRank = poolBaselineRank.get(entry) ?? entry.customRank;
+    const gap = bRank - entry.customRank;
+    return {
+      ...entry,
+      baselineRank: bRank,
+      mispricingGap: gap,
+      valuation: classifyMispricing(gap),
+    };
+  });
 }
 
 export function formatPct(value: number, digits = 1): string {

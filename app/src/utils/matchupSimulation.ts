@@ -5,7 +5,12 @@ import type {
   TeamSeasonRecord,
   WeightMap,
 } from "../types/data";
-import { formatPct, formatSigned, type CourtSetting } from "./analytics";
+import {
+  formatPct,
+  formatSigned,
+  resolveCanonicalTeamName,
+  type CourtSetting,
+} from "./analytics";
 import {
   GROUP_INGREDIENT_IDS,
   INGREDIENT_ORDER,
@@ -103,10 +108,10 @@ export function computeFourSystemProbabilities(
   const apA = teamA.ap_seed_rank ?? teamA.ap_rank ?? null;
   const apB = teamB.ap_seed_rank ?? teamB.ap_rank ?? null;
   const hasApOrSeed =
-    apA !== null ||
-    apB !== null ||
-    teamA.ncaa_seed !== null ||
-    teamB.ncaa_seed !== null;
+    apA != null ||
+    apB != null ||
+    teamA.ncaa_seed != null ||
+    teamB.ncaa_seed != null;
 
   const humanPriorWeights = createZeroWeightMap({
     ap_seed_prior: hasApOrSeed ? 70 : 0,
@@ -198,8 +203,8 @@ const ATTRIBUTION_LABELS: Record<IngredientId, string> = {
 function formatApOrSeed(team: TeamSeasonRecord): string {
   const parts: string[] = [];
   const apRank = team.ap_seed_rank ?? team.ap_rank ?? null;
-  if (apRank !== null) parts.push(`AP #${apRank}`);
-  if (team.ncaa_seed !== null) parts.push(`Seed #${team.ncaa_seed}`);
+  if (apRank != null) parts.push(`AP #${apRank}`);
+  if (team.ncaa_seed != null) parts.push(`Seed #${team.ncaa_seed}`);
   return parts.length > 0 ? parts.join(" · ") : "Unranked";
 }
 
@@ -286,15 +291,6 @@ const BIG_TEN_TEAM_NAMES = new Set([
   "Wisconsin Badgers",
 ]);
 
-const TEAM_NAME_ALIASES: Record<string, string> = {
-  "George Washington Colonials": "George Washington Revolutionaries",
-  "Albany Great Danes": "UAlbany Great Danes",
-  "IUPUI Jaguars": "IU Indianapolis Jaguars",
-  "UMass Minutewomen": "Massachusetts Minutewomen",
-  "New Orleans Privateers": "LSU New Orleans Privateers",
-  "Appalachian State Mountaineers": "App State Mountaineers",
-};
-
 /**
  * Resolves a notable historical game's home and away team records within a
  * season pool, accounting for program renames across seasons.
@@ -306,8 +302,10 @@ export function resolveNotableGameTeams(
   const findTeam = (rawName: string): TeamSeasonRecord | undefined => {
     const exact = poolForSeason.find((t) => t.team_name === rawName);
     if (exact) return exact;
-    const alias = TEAM_NAME_ALIASES[rawName];
-    return alias ? poolForSeason.find((t) => t.team_name === alias) : undefined;
+    const canonical = resolveCanonicalTeamName(rawName);
+    return canonical !== rawName
+      ? poolForSeason.find((t) => t.team_name === canonical)
+      : undefined;
   };
   return {
     home: findTeam(game.home_team),

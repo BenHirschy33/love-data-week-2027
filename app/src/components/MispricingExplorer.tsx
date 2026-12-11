@@ -14,10 +14,11 @@ import type {
   WeightMap,
 } from "../types/data";
 import {
-  classifyMispricing,
+  applyBaselineToRankedPool,
+  escapeHtml,
   formatPct,
   formatSigned,
-  getBaselineRank,
+  resolveCanonicalTeamName,
   type BaselineSystemId,
 } from "../utils/analytics";
 import {
@@ -33,6 +34,7 @@ import { PurdueSpotlight } from "./PurdueSpotlight";
 export interface MispricingExplorerProps {
   activeWeights?: WeightMap;
   purdueJumpSignal?: number;
+  onPurdueJumpHandled?: () => void;
 }
 
 const DEFAULT_WEIGHTS: WeightMap = presetWeightsToPercent(
@@ -46,12 +48,21 @@ const VALUATION_COLORS: Record<ValuationLabel, string> = {
   unranked: "#94A3B8",
 };
 
-const VALUATION_LABELS: Record<ValuationLabel, string> = {
-  undervalued: "Undervalued by Polls/Seeds",
-  fairly_valued: "Fairly Valued",
-  overvalued: "Overvalued by Polls/Seeds",
-  unranked: "Unranked",
-};
+function getValuationLabel(
+  valuation: ValuationLabel,
+  baselineShortLabel: string
+): string {
+  switch (valuation) {
+    case "undervalued":
+      return `Undervalued vs. ${baselineShortLabel}`;
+    case "overvalued":
+      return `Overvalued vs. ${baselineShortLabel}`;
+    case "fairly_valued":
+      return "Fairly Valued";
+    case "unranked":
+      return "Unranked";
+  }
+}
 
 function formatPctOrDash(value: number | null): string {
   return value !== null ? formatPct(value) : "—";
@@ -71,8 +82,6 @@ const BASELINE_OPTIONS: { id: BaselineSystemId; label: string; shortLabel: strin
   { id: "win_pct", label: "Raw Win-Loss %", shortLabel: "Win-Loss %" },
 ];
 
-const GHOST_TEAM_RE = /^Team\s+\d+$/i;
-
 const INGREDIENT_LABELS = new Map(
   rankingLabData.ingredients.map((ing) => [ing.key, ing.label])
 );
@@ -89,6 +98,7 @@ function computeMedian(values: number[]): number {
 export function MispricingExplorer({
   activeWeights,
   purdueJumpSignal,
+  onPurdueJumpHandled,
 }: MispricingExplorerProps = {}) {
   const effectiveWeights = activeWeights ?? DEFAULT_WEIGHTS;
 
@@ -102,9 +112,7 @@ export function MispricingExplorer({
     Promise.all([loadTeamSeasons(), loadNotableGames(), loadPurdueSpotlight()])
       .then(([tsData, ngData, psData]) => {
         if (!active) return;
-        setTeams(
-          tsData.teams.filter((t) => !GHOST_TEAM_RE.test(t.team_name.trim()))
-        );
+        setTeams(tsData.teams);
         setNotableGames(ngData.games);
         setPurdueSpotlightData(psData);
       })
@@ -155,9 +163,10 @@ export function MispricingExplorer({
       purdueJumpSignal !== prevJumpSignalRef.current
     ) {
       jumpToPurdue();
+      onPurdueJumpHandled?.();
     }
     prevJumpSignalRef.current = purdueJumpSignal ?? 0;
-  }, [purdueJumpSignal, jumpToPurdue]);
+  }, [purdueJumpSignal, jumpToPurdue, onPurdueJumpHandled]);
 
   const handleSeasonChange = (val: string) => {
     setSeason(val === "all" ? "all" : Number(val));
@@ -175,21 +184,7 @@ export function MispricingExplorer({
       effectiveWeights,
       pool
     );
-    return baseRanked.map((entry) => {
-      const bRank = getBaselineRank(
-        entry.team,
-        baseline,
-        pool,
-        entry.customRank
-      );
-      const gap = bRank - entry.customRank;
-      return {
-        ...entry,
-        baselineRank: bRank,
-        mispricingGap: gap,
-        valuation: classifyMispricing(gap),
-      };
-    });
+    return applyBaselineToRankedPool(baseRanked, baseline, pool);
   }, [teamsInSeason, effectiveWeights, pool, baseline]);
 
   // Level 2: Conferences present in the active Season + Pool
@@ -301,28 +296,36 @@ export function MispricingExplorer({
     return notableGames.filter(
       (m) =>
         m.season === t.season &&
-        (m.home_team === t.team_name || m.away_team === t.team_name)
+        (resolveCanonicalTeamName(m.home_team) === t.team_name ||
+          resolveCanonicalTeamName(m.away_team) === t.team_name)
     );
   }, [selectedEntry, notableGames]);
 
   const filteredMatchups = useMemo(() => {
     const eligibleNames = new Set(eligibleTeams.map((e) => e.team.team_name));
+    const requireEligibleMatch =
+      pool !== "all_d1" ||
+      activeConference !== "ALL" ||
+      teamSearch.trim().length > 0;
     return notableGames
       .filter((m) => {
         if (season !== "all" && m.season !== season) return false;
         if (pool === "ncaa_tournament" && !m.is_ncaa_tournament) return false;
         if (pool === "ap_top25" && m.is_ncaa_tournament) return false;
         if (
-          activeConference !== "ALL" &&
-          !eligibleNames.has(m.home_team) &&
-          !eligibleNames.has(m.away_team)
+          requireEligibleMatch &&
+          !eligibleNames.has(resolveCanonicalTeamName(m.home_team)) &&
+          !eligibleNames.has(resolveCanonicalTeamName(m.away_team))
         ) {
           return false;
         }
         return true;
       })
       .slice(0, 12);
-  }, [season, pool, activeConference, eligibleTeams, notableGames]);
+  }, [season, pool, activeConference, teamSearch, eligibleTeams, notableGames]);
+
+  const activeBaselineShort =
+    BASELINE_OPTIONS.find((b) => b.id === baseline)?.shortLabel ?? baseline;
 
   const scatterOption: EChartsOption = useMemo(() => {
     const seriesByValuation: ValuationLabel[] = [
@@ -333,7 +336,7 @@ export function MispricingExplorer({
     ];
 
     const baseSeries = seriesByValuation.map((val) => ({
-      name: VALUATION_LABELS[val],
+      name: getValuationLabel(val, activeBaselineShort),
       type: "scatter" as const,
       symbolSize: pool === "all_d1" && activeConference === "ALL" ? 7 : 11,
       itemStyle: {
@@ -392,8 +395,8 @@ export function MispricingExplorer({
           if (!e) return "";
           const t = e.team;
           return [
-            `<strong>${t.team_name} (${t.season})</strong>`,
-            `Conference: ${t.conference ?? "Unlisted"} (${t.wins}-${t.losses})`,
+            `<strong>${escapeHtml(t.team_name)} (${t.season})</strong>`,
+            `Conference: ${escapeHtml(t.conference ?? "Unlisted")} (${t.wins}-${t.losses})`,
             `Custom Rank: #${e.customRank} (Score ${e.compositeScore.toFixed(1)})`,
             `Baseline Rank: #${e.baselineRank}`,
             `Mispricing Gap: ${formatSigned(e.mispricingGap, 0)} spots`,
@@ -429,7 +432,7 @@ export function MispricingExplorer({
       },
       series: [...baseSeries, ...highlightSeries],
     };
-  }, [eligibleTeams, selectedEntry, pool, activeConference]);
+  }, [eligibleTeams, selectedEntry, pool, activeConference, activeBaselineShort]);
 
   const handleScatterClick = (params: unknown) => {
     const p = params as { data?: { entry?: RankedTeamEntry } };
@@ -1022,11 +1025,13 @@ export function MispricingExplorer({
                   <tr
                     key={m.game_id}
                     onClick={() => {
+                      const homeCanonical = resolveCanonicalTeamName(m.home_team);
+                      const awayCanonical = resolveCanonicalTeamName(m.away_team);
                       const match = eligibleTeams.find(
                         (e) =>
                           e.team.season === m.season &&
-                          (e.team.team_name === m.home_team ||
-                            e.team.team_name === m.away_team)
+                          (e.team.team_name === homeCanonical ||
+                            e.team.team_name === awayCanonical)
                       );
                       if (match) {
                         setSelectedTeamKey(

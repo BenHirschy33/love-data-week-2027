@@ -72,6 +72,7 @@ export function App() {
           <MispricingExplorer
             activeWeights={activeWeights}
             purdueJumpSignal={purdueJumpSignal}
+            onPurdueJumpHandled={() => setPurdueJumpSignal(0)}
           />
         )}
         {activeTab === "simulator" && (

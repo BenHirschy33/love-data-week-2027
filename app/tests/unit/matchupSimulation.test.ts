@@ -203,4 +203,48 @@ describe("matchupSimulation utilities", () => {
     expect(resolved.home?.team_name).toBe("Louisville Cardinals");
     expect(resolved.away?.team_name).toBe("UAlbany Great Danes");
   });
+
+  it("never renders Seed #undefined when ncaa_seed is omitted or null", async () => {
+    const ts = await loadTeamSeasons();
+    const purdue2026 = ts.teams.find(
+      (t) => t.season === 2026 && t.team_name === "Purdue Boilermakers"
+    )!;
+    const omittedSeedTeam = {
+      ...purdue2026,
+      ncaa_seed: undefined as unknown as null,
+    };
+
+    const rows = buildIngredientAttribution(
+      omittedSeedTeam,
+      purdue2026,
+      rankingLabData.presets.regular_season.overall_all_in.weights
+    );
+    for (const row of rows) {
+      expect(row.teamAValue).not.toContain("undefined");
+      expect(row.teamBValue).not.toContain("undefined");
+    }
+    expect(rows[0].teamAValue).toBe(`AP #${purdue2026.ap_seed_rank}`);
+
+    // When both ap_seed_rank and ncaa_seed are absent/undefined, Human Prior falls back to Win-Loss %
+    const unrankedA = {
+      ...omittedSeedTeam,
+      ap_seed_rank: null,
+      ap_rank: null,
+    };
+    const unrankedB = {
+      ...omittedSeedTeam,
+      ap_seed_rank: null,
+      ap_rank: null,
+      pcts: omittedSeedTeam.pcts.map((v, i) => (i === 4 ? 10 : v)),
+    };
+    const systems = computeFourSystemProbabilities(
+      unrankedA,
+      unrankedB,
+      rankingLabData.presets.regular_season.overall_all_in.weights,
+      rankingLabData.presets.regular_season.overall_all_in.weights,
+      "neutral"
+    );
+    const humanPrior = systems.find((s) => s.id === "human_prior")!;
+    expect(humanPrior.teamAWinProb).toBeGreaterThan(0.5);
+  });
 });
