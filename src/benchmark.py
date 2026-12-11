@@ -695,38 +695,69 @@ def _build_team_season_snapshots(
     teams_df: pl.DataFrame,
     config: LeagueConfig = DEFAULT_CONFIG,
 ) -> pl.DataFrame:
-    """Build end-of-regular-season / pre-tournament team-season feature snapshots."""
-    # Compute W-L records from all completed regular-season + postseason games
-    home_wl = games.select(
-        [
-            "season",
-            pl.col("home_id").alias("team_id"),
-            (pl.col("home_score") > pl.col("away_score")).cast(pl.Int64).alias("win"),
-        ]
+    """Build strictly pre-tournament D1 team-season feature snapshots."""
+    ncaa_g = games.filter(
+        (pl.col("season_type") == config.postseason_type)
+        & (pl.col("tournament_id") == config.ncaa_tournament_id)
     )
-    away_wl = games.select(
-        [
-            "season",
-            pl.col("away_id").alias("team_id"),
-            (pl.col("away_score") > pl.col("home_score")).cast(pl.Int64).alias("win"),
-        ]
-    )
-    wl = (
-        pl.concat([home_wl, away_wl])
-        .group_by(["season", "team_id"])
-        .agg(
-            pl.col("win").sum().alias("wins"),
-            (pl.len() - pl.col("win").sum()).alias("losses"),
-            pl.len().alias("games_played"),
-        )
+    tourney_start = ncaa_g.group_by("season").agg(
+        pl.col("game_date").min().alias("min_tourney_date")
     )
 
-    # Latest efficiency & roster snapshot per (season, team_id)
+    def _pre_tourney(df: pl.DataFrame) -> pl.DataFrame:
+        return (
+            df.join(tourney_start, on="season", how="left")
+            .filter(
+                pl.col("min_tourney_date").is_null()
+                | (pl.col("game_date") < pl.col("min_tourney_date"))
+            )
+            .drop("min_tourney_date")
+        )
+
+    def _agg_wl(
+        df: pl.DataFrame,
+        wins_col: str,
+        losses_col: str,
+        gp_col: str | None,
+    ) -> pl.DataFrame:
+        home_wl = df.select(
+            [
+                "season",
+                pl.col("home_id").alias("team_id"),
+                (pl.col("home_score") > pl.col("away_score")).cast(pl.Int64).alias("win"),
+            ]
+        )
+        away_wl = df.select(
+            [
+                "season",
+                pl.col("away_id").alias("team_id"),
+                (pl.col("away_score") > pl.col("home_score")).cast(pl.Int64).alias("win"),
+            ]
+        )
+        aggs = [
+            pl.col("win").sum().alias(wins_col),
+            (pl.len() - pl.col("win").sum()).alias(losses_col),
+        ]
+        if gp_col is not None:
+            aggs.append(pl.len().alias(gp_col))
+        return pl.concat([home_wl, away_wl]).group_by(["season", "team_id"]).agg(aggs)
+
+    pre_games = _pre_tourney(games)
+    wl = _agg_wl(pre_games, "wins", "losses", "games_played")
+    final_wl = _agg_wl(games, "final_wins", "final_losses", None)
+
+    # Latest pre-tournament efficiency & roster snapshot per (season, team_id)
     latest_eff = (
-        efficiency.sort(["season", "team_id", "game_date"]).group_by(["season", "team_id"]).last()
+        _pre_tourney(efficiency)
+        .sort(["season", "team_id", "game_date"])
+        .group_by(["season", "team_id"])
+        .last()
     )
     latest_ros = (
-        roster.sort(["season", "team_id", "game_date"]).group_by(["season", "team_id"]).last()
+        _pre_tourney(roster)
+        .sort(["season", "team_id", "game_date"])
+        .group_by(["season", "team_id"])
+        .last()
     )
 
     # Best/latest AP rank (season_type == 2) & NCAA seed (season_type == 3, tournament_id == 22)
@@ -755,10 +786,6 @@ def _build_team_season_snapshots(
         .select(["season", "team_id", pl.col("rank").cast(pl.Int64).alias("ap_rank")])
     )
 
-    ncaa_g = games.filter(
-        (pl.col("season_type") == config.postseason_type)
-        & (pl.col("tournament_id") == config.ncaa_tournament_id)
-    )
     ncaa_teams = (
         pl.concat(
             [
@@ -803,9 +830,10 @@ def _build_team_season_snapshots(
     base = (
         latest_eff.join(latest_ros, on=["season", "team_id"], how="left")
         .join(wl, on=["season", "team_id"], how="left")
+        .join(final_wl, on=["season", "team_id"], how="left")
         .join(latest_ap, on=["season", "team_id"], how="left")
         .join(ncaa_teams, on=["season", "team_id"], how="left")
-        .join(team_meta, on="team_id", how="left")
+        .join(team_meta, on="team_id", how="inner")
         .with_columns(
             pl.col("made_ncaa_tournament").fill_null(False),
             pl.col("adj_em")
@@ -909,6 +937,10 @@ def _build_all_team_seasons(
 
         wins = int(row["wins"] or 0)
         losses = int(row["losses"] or 0)
+        final_wins = int(row.get("final_wins") if row.get("final_wins") is not None else wins)
+        final_losses = int(
+            row.get("final_losses") if row.get("final_losses") is not None else losses
+        )
         total_g = wins + losses
         ing_pcts = {ing_key: round(float(row[f"_pct_{ing_key}"]), 1) for ing_key in INGREDIENT_KEYS}
         records.append(
@@ -921,6 +953,8 @@ def _build_all_team_seasons(
                 "logo": row.get("logo"),
                 "wins": wins,
                 "losses": losses,
+                "final_wins": final_wins,
+                "final_losses": final_losses,
                 "win_pct": round(wins / total_g, 4) if total_g > 0 else None,
                 "win_pct_rank": int(row["win_pct_rank"])
                 if row.get("win_pct_rank") is not None
